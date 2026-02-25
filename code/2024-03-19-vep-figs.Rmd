@@ -1,0 +1,433 @@
+---
+title: "Tables & Figures"
+author: "Julia Whitman"
+date: "`r Sys.Date()`"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+
+```{r setup, include=FALSE}
+rm(list=ls())
+library(kableExtra)
+library(ggplot2)
+library(hrbrthemes)
+library(dplyr)
+library(ggpubr)
+theme_set(theme_pubr())
+library(grid)
+
+knitr::opts_chunk$set(echo = FALSE)
+setwd("~/Documents/thesis/data")
+```
+
+```{r}
+## Import datasets created in "2024-02-14-vep-meeting.Rmd"
+res40 <- read.csv("~/Documents/thesis/data/res40.csv")
+res80 <- read.csv("~/Documents/thesis/data/res80.csv")
+res160 <- read.csv("~/Documents/thesis/data/res160.csv")
+res320 <- read.csv("~/Documents/thesis/data/res320.csv")
+res640 <- read.csv("~/Documents/thesis/data/res640.csv")
+res1280 <- read.csv("~/Documents/thesis/data/res1280.csv")
+
+colnames(res40)[1] <- "Model"
+colnames(res80)[1] <- "Model"
+colnames(res160)[1] <- "Model"
+colnames(res320)[1] <- "Model"
+colnames(res640)[1] <- "Model"
+colnames(res1280)[1] <- "Model"
+
+res40$n <- c(40)
+res80$n <- c(80)
+res160$n <- c(160)
+res320$n <- c(320)
+res640$n <- c(640)
+res1280$n <- c(1280)
+
+res40$Model <- rep(c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NegBin"), 3)
+res80$Model <- rep(c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NegBin"), 3)
+res160$Model <- rep(c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NegBin"), 3)
+res320$Model <- rep(c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NegBin"), 3)
+res640$Model <- rep(c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NegBin"), 3)
+res1280$Model <- rep(c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NegBin"), 3)
+
+results <- rbind(res40, res80, res160, res320, res640, res1280)
+colnames(results)[5] ="SD(SEHat)"
+
+scen1a <- results[results$scenario == '1a', ]
+scen1b <- results[results$scenario == '1b', ]
+scen2 <- results[results$scenario == '2', ]
+
+## Rename columns
+scen1a$scenario <- c("Phi=1")
+scen1b$scenario <- c("Phi=2")
+scen2$scenario <- c("NegBin")
+
+colnames(scen1a)[5] ="SD(SEHat)"
+colnames(scen1b)[5] ="SD(SEHat)"
+colnames(scen2)[5] ="SD(SEHat)"
+
+## Use full model names
+results <- results %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'CBoot' = 'Conditional Bootstrap', 'UBoot' = 'Unconditional Bootstrap', 'NegBin' = 'Negative Binomial'))
+
+scen1a <- scen1a %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'CBoot' = 'Conditional Bootstrap', 'UBoot' = 'Unconditional Bootstrap', 'NegBin' = 'Negative Binomial'))
+
+scen1b <- scen1b %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'CBoot' = 'Conditional Bootstrap', 'UBoot' = 'Unconditional Bootstrap', 'NegBin' = 'Negative Binomial'))
+
+scen2 <- scen2 %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'CBoot' = 'Conditional Bootstrap', 'UBoot' = 'Unconditional Bootstrap', 'NegBin' = 'Negative Binomial'))
+
+## Recode scenarios
+results <- results %>% mutate(scenario=recode(scenario, '1a'='1a. Phi=1 (Pois)', '1b'='1b. Phi=2 (QP)', '2' = '2. Phi=2 (NB)'))
+```
+
+
+## 6/5/24 Updates
+```{r}
+## SD(SEhat(betahat))/ESE(bhat)
+## Gets on scale of beta1hat
+## outcome = # of responses
+## # texts sent as offset term to make a rate ratio
+```
+
+Plots of the bias in the estimated SEs as a proportion or percent of empirical SE = 100*(Average estimated SE - Empirical SE)/Empirical SE
+```{r}
+## Calculate se bias as proportion of empirical SE
+results$seb_prop <- 100*(results$SEhat - results$ESE)/results$ESE
+scen1a$seb_prop <- 100*(scen1a$SEhat - scen1a$ESE)/scen1a$ESE
+scen1b$seb_prop <- 100*(scen1b$SEhat - scen1b$ESE)/scen1b$ESE
+scen2$seb_prop <- 100*(scen2$SEhat - scen2$ESE)/scen2$ESE
+```
+
+```{r}
+## Plot showing estimator bias % in Poisson framework
+pdf(file = "~/Documents/thesis/images/avg-bias-pois.pdf")  
+p_propbias <- ggplot(scen1a, aes(x = Model, y = seb_prop, fill = Model, color = Model)) + scale_fill_discrete(name = "Model") + scale_color_discrete(guide = "none") +
+  theme_classic() %+replace%
+  theme(axis.line.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face="bold",angle=90)) + 
+  coord_cartesian(ylim = c(-6.5,2))
+
+p_propbias_pois <- p_propbias + geom_bar(stat="identity", width=0.8) + geom_hline(yintercept = 0) + facet_wrap( ~ n, ncol = 6) + ylab("SE Bias = 100 x (Avg." ~ hat(SE) ~ "- ESE)÷ ESE") #+ ggtitle("Avg. Bias of SE Estimators as % of ESE in Poisson DGM")
+
+p_propbias_pois + theme(legend.position = "bottom", legend.title = element_blank())
+dev.off()
+```
+
+```{r}
+## Plot showing estimator bias % in Quasi-Poisson framework
+pdf(file = "~/Documents/thesis/images/avg-bias-qp.pdf")  
+p_propbias <- ggplot(scen1b, aes(x = Model, y = seb_prop, fill = Model, color = Model)) + scale_fill_discrete(name = "Model") + scale_color_discrete(guide = "none") +
+  theme_classic() %+replace%
+  theme(axis.line.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face="bold",angle=90)) + 
+  coord_cartesian(ylim = c(-30,2))
+
+p_propbias_qp <- p_propbias + geom_bar(stat="identity", width=0.8) + geom_hline(yintercept = 0) + facet_wrap( ~ n, ncol = 6) + ylab("SE Bias = 100 x (Avg." ~ hat(SE) ~ "- ESE) ÷ ESE") #+ ggtitle("Avg. Bias of SE Estimators as % of ESE in Quasi-Poisson DGM")
+
+p_propbias_qp + theme(legend.position = "bottom", legend.title = element_blank())
+dev.off()
+```
+
+```{r}
+## Plot showing estimator bias PROPORTION in Negative Binomial framework
+svg(file = "~/Documents/thesis/images/avg-bias-nb.svg")  
+p_propbias <- ggplot(scen2, aes(x = Model, y = seb_prop, fill = Model, color = Model)) + scale_fill_discrete(name = "Model") + scale_color_discrete(guide = "none") +
+  theme_classic() %+replace%
+  theme(axis.line.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face="bold",angle=90)) + 
+  coord_cartesian(ylim = c(-30,2))
+
+p_propbias_nb <- p_propbias + geom_bar(stat="identity", width=0.8) + geom_hline(yintercept = 0) + facet_wrap( ~ n, ncol = 6) + ylab("SE Bias = 100 x (Avg." ~ hat(SE) ~ "- ESE) ÷ ESE") #+ ggtitle("Avg. Bias of SE Estimators as Proportion of ESE in NegBin DGM")
+
+p_propbias_nb + theme(legend.position = "bottom", legend.title = element_blank())
+dev.off()
+```
+
+
+## 6/3/24 Jonathan Comments
+ 
+1. Ratio of average estimated SE to the SD of the estimated SE.  It would be good to show that the variability in the SE is meaningful or in what situations it would be meaningful
+
+### Example: Ratio of average estimated SE to the SD of the estimated SE
+```{r}
+results <- results %>% mutate(scenario=recode(scenario, '1a. Phi=1 (Pois)'='Poisson', '1b. Phi=2 (QP)'='Quasi-Poisson', '2. Phi=2 (NB)' = 'Negative Binomial'))
+## 1. Ratio of average estimated SE to the SD of the estimated SE
+results$se2sdse <- results$SEhat/results$`SD(SEHat)`
+plot4 <- ggplot(data = results, aes(x = n, y = se2sdse, color = Model))
+
+plot4 +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  ggtitle("Ratio of Average" ~ hat(SE) ~ "to SD(" ~ hat(SE) ~ ")") +
+  xlab("Sample Size") + ylab("Avg." ~ hat(SE) ~ "÷ SD(" ~ hat(SE) ~")") +
+  facet_grid(. ~scenario, labeller = label_both) +
+  scale_color_brewer(palette = "Set1")
+```
+
+2. You show SEs and SD(SE) for poisson in scenarios where the estimator itself is wrong.  That’s fine but make sure  it is know that it is invalid.
+
+### Example: Differentiating the valid estimator
+```{r}
+## Example of how we could highlight the valid estimator 
+p1_test <- ggplot(scen1a, aes(x = n, y = SEhat, color = Model))
+p1_test <-p1_test +
+  geom_line(aes(linetype = Model %in% c("Poisson")), size = 1, show.legend = FALSE) +
+  scale_linetype(guide = "none") +
+  geom_point(show.legend = FALSE) +
+  theme_minimal() +
+  xlab("Sample Size") + 
+  ylab("Average" ~ hat(SE) ~ "(" ~hat(β)~")") +
+  scale_color_brewer(palette="Set1")
+
+p2_test <- ggplot(scen1b, aes(x = n, y = SEhat, color = Model))
+p2_test <- p2_test +
+  geom_line(aes(linetype = Model %in% c("Quasi-Poisson")), size = 1, show.legend = TRUE) +
+  scale_linetype(guide = "none") +
+  geom_point(show.legend = TRUE) +
+  theme_minimal() +
+  #ggtitle("Estimated SE over finite sample sizes") +
+  xlab("Sample Size") + 
+  ylab("Average" ~ hat(SE) ~ "(" ~hat(β)~")") +
+  scale_color_brewer(palette="Set1")
+
+
+p3_test <- ggplot(scen2, aes(x = n, y = SEhat, color = Model))
+p3_test <- p3_test +
+  geom_line(aes(linetype = Model %in% c("Negative Binomial")), size = 1, show.legend = FALSE) +
+  scale_linetype(guide = "none") +
+  geom_point(show.legend = FALSE) +
+  theme_minimal() +
+  #ggtitle("Estimated SE over finite sample sizes") +
+  xlab("Sample Size") + 
+  ylab("Average" ~ hat(SE) ~ "(" ~hat(β)~")") +
+  scale_color_brewer(palette="Set1")
+
+
+p123 <- ggarrange(p1_test, p2_test, p3_test,
+                    labels = c("A) Poisson", "B) Quasi-Poisson", "C) Negative Binomial"),
+                    ncol = 3, nrow = 1,
+                    common.legend = TRUE, legend = "bottom")
+
+```
+
+a) Along the lines of 2, it might help calibrate the reader if you first have a figure of average estimate SE and SD(betahat) to show which estimators are and are not biased. 
+
+### Example: Visualizing bias of estimators in each DGM across sample sizes
+```{r}
+results$sebias <- results$ESE - results$SEhat
+scen1a$sebias <- scen1a$ESE - scen1a$SEhat
+scen1b$sebias <- scen1b$ESE - scen1b$SEhat
+scen2$sebias <- scen2$ESE - scen2$SEhat
+
+## Plot showing estimator bias in Poisson framework
+p_bias <- ggplot(scen1a, aes(x = Model, y = sebias, fill = Model, color = Model)) +
+  scale_fill_discrete(name = "Model") + scale_color_discrete(guide = "none") +
+  theme_classic() %+replace%
+  theme(axis.line.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face="bold",angle=90)) + 
+  coord_cartesian(ylim = c(-.001,0.006))
+
+p_bias_poisson <- p_bias + geom_bar(stat="identity", width=0.8) + geom_hline(yintercept = 0) + facet_wrap( ~ n, ncol = 6) + ylab("SE Bias = ESE -" ~ hat(SE) ~ "")
+p_bias_poisson
+```
+
+
+```{r}
+## Plot showing estimator bias in Poisson framework
+p_bias <- ggplot(scen1b, aes(x = Model, y = sebias, fill = Model, color = Model)) +
+  scale_fill_discrete(name = "Model") + scale_color_discrete(guide = "none") +
+  theme_classic() %+replace%
+  theme(axis.line.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face="bold",angle=90)) + 
+  coord_cartesian(ylim = c(-.001,0.03))
+
+p_bias_qp <- p_bias + geom_bar(stat="identity", width=0.8) + geom_hline(yintercept = 0) + facet_wrap( ~ n, ncol = 6) + ylab("SE Bias = ESE -" ~ hat(SE) ~ "")
+p_bias_qp
+```
+```{r}
+## Plot showing estimator bias in Poisson framework
+p_bias <- ggplot(scen2, aes(x = Model, y = sebias, fill = Model, color = Model)) +
+  scale_fill_discrete(name = "Model") + scale_color_discrete(guide = "none") +
+  theme_classic() %+replace%
+  theme(axis.line.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face="bold",angle=90)) + 
+  coord_cartesian(ylim = c(-.001,0.04))
+
+p_bias_nb <- p_bias + geom_bar(stat="identity", width=0.8) + geom_hline(yintercept = 0) + facet_wrap( ~ n, ncol = 6) + ylab("SE Bias = ESE -" ~ hat(SE) ~ "")
+p_bias_nb
+```
+
+
+## Original Figures
+```{r}
+## Figures
+setwd("~/Documents/thesis/images")
+
+pdf(file = "~/Documents/thesis/images/avg-se.pdf")  
+plot1 <- ggplot(results, aes(x = n, y = SEhat, color = Model))
+plot1 +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  #ggtitle("Estimated SE over finite sample sizes") +
+  xlab("Sample Size") + ylab("Average" ~ hat(SE) ~ "(" ~hat(β)~")") + 
+  facet_grid(. ~ scenario, labeller = label_both) +
+  scale_color_brewer(palette="Set1")
+
+dev.off()
+
+pdf(file = "~/Documents/thesis/images/sd-se.pdf")   
+plot1.2 <- ggplot(results, aes(x = n, y = `SD(SEHat)`, color = Model))
+
+plot1.2 +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  #ggtitle("SD of " ~hat(SE) ~ "over finite sample sizes") +
+  xlab("Sample Size") + ylab("SD(" ~ hat(SE) ~ ")") + 
+  #facet_grid(. ~ scenario, labeller = label_both) +
+  #facet_wrap(.~scenario, nrow = 1) +
+  facet_wrap(~factor(scenario, c("Poisson", "Quasi-Poisson", "Negative Binomial"))) +
+  scale_color_brewer(palette="Set1") +
+  theme(legend.position="bottom")
+dev.off()
+```
+
+
+
+```{r}
+## SD(SE) Ratios for each model relative to Poisson (denominator)
+results$ratio <- NA
+results <- results %>% group_by(scenario, n) %>% mutate(ratio = `SD(SEHat)`/`SD(SEHat)`[1])
+
+pdf(file = "~/Documents/thesis/images/sdse-ratio-pois.pdf")
+plot2 <- ggplot(results, aes(x = n, y = ratio, color = Model))
+
+plot2 +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  xlab("Sample Size") + ylab("Model SD(" ~hat(SE) ~ ") ÷ Poisson SD(" ~hat(SE) ~ ")") + 
+  #facet_grid(. ~ scenario, labeller = label_both) +
+  facet_grid(~factor(scenario, c("Poisson", "Quasi-Poisson", "Negative Binomial"))) +
+  scale_color_brewer(palette="Set1")
+dev.off()
+```
+
+```{r}
+## SD(SE) Ratios for each model relative to "correct" model - i.e., denominator is variance estimator that matches DGM
+
+## Poisson denominator
+scen1a$ratio <- NA
+scen1a <- scen1a %>% group_by(n) %>% mutate(ratio = `SD(SEHat)`/`SD(SEHat)`[1])
+
+plot1a <- ggplot(scen1a, aes(x = n, y = ratio, color = Model))
+
+plot1a <- plot1a +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  ylab("Ratio") + 
+  scale_color_brewer(palette="Set1")
+
+
+## Quasi-poisson denominator
+scen1b$ratio <- NA
+scen1b <- scen1b %>% group_by(n) %>% mutate(ratio = `SD(SEHat)`/`SD(SEHat)`[2])
+
+plot1b <- ggplot(scen1b, aes(x = n, y = ratio, color = Model))
+
+plot1b <- plot1b +
+  geom_line() +
+  geom_point(shape = 17, size = 2) +
+  theme_minimal() +
+  xlab("Sample Size") + 
+  scale_color_brewer(palette="Set1")
+
+## Negative binomial denominator
+scen2$ratio <- NA
+scen2 <- scen2 %>% group_by(n) %>% mutate(ratio = `SD(SEHat)`/`SD(SEHat)`[6])
+
+plot2.2 <- ggplot(scen2, aes(x = n, y = ratio, color = Model))
+
+plot2.2 <- plot2.2 +
+  geom_line() +
+  geom_point(shape=15, size = 2) +
+  theme_minimal() +
+  scale_color_brewer(palette="Set1")
+
+
+## Combine 3 plots
+svg(file = "~/Documents/thesis/images/sdse-correct.svg")
+plot3 <- ggarrange(plot1a + rremove("ylab") + rremove("xlab"), 
+                   plot1b + rremove("ylab") + rremove("xlab"), 
+                   plot2.2 + rremove("ylab") + rremove("xlab"),
+                   labels = c("A) Poisson", "B) Quasi-Poisson", "C) Negative Binomial"),
+                   ncol = 3, nrow = 1,
+                   font.label = list(size = 10, color = "black", face = "bold", family = NULL, position = "top"),
+                   common.legend = TRUE, legend = "bottom")
+
+
+annotate_figure(plot3, 
+                #top = textGrob("SD of" ~hat(SE) ~ ": Model to 'Correct' Model Ratio", 
+                               #gp = gpar(cex = 1), just = 0.8), 
+                left = textGrob("Model SD(" ~hat(SE) ~ ") ÷ Correct Model SD(" ~hat(SE) ~ ")", rot = 90, gp = gpar(cex = 1)), 
+                bottom = textGrob("Sample Size", gp = gpar(cex = 1)))
+dev.off()
+```
+```{r, eval=TRUE}
+## Tables by data generating mechanism
+library(sjPlot)
+library(webshot)
+
+tbl1 <- c("Model", "Avg.Bhat", "ESE", "SEhat", "SD(SEHat)", "n")
+
+scen2[tbl1] %>%
+  filter(n == "1280") %>%
+  kable() %>%
+  kable_styling(bootstrap_options = "striped", full_width = FALSE) %>%
+  save_kable("scenc_1280.png")
+
+```
+```{r, eval=FALSE}
+library(xtable)
+tbl1 <- c("Model", "Avg.Bhat", "ESE", "SEhat", "SD(SEHat)", "n")
+
+t_1 <- scen1a[tbl1] %>%
+  split(scen1a, f = scen1a$n)
+
+t_2 <- scen1b[tbl1] %>%
+  split(scen1b, f = scen1b$n)
+
+t_3 <- scen2[tbl1] %>%
+  split(scen2, f = scen2$n)
+
+kable(t_1)
+kable(t_2)
+kable(t_3)
+
+
+print(xtable(scen1a[tbl1], digits=5))
+print(xtable(scen1b[tbl1], digits=5))
+print(xtable(scen2[tbl1], digits=5))
+
+```
+
+
+## Scratch pad
+```{r}
+scen1a$diff_a <- abs(scen1a$ESE - scen1a$SEhat)
+ordered_1a <- scen1a[order(scen1a$diff_a), ]
+ordered_1a
+
+scen1b$diff_b <- abs(scen1b$ESE - scen1b$SEhat)
+ordered_1b <- scen1b[order(scen1b$diff_b), ]
+ordered_1b
+
+scen2$diff_c <- abs(scen2$ESE - scen2$SEhat)
+ordered_2 <- scen2[order(scen2$diff_c), ]
+ordered_2
+```
+

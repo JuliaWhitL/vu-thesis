@@ -1,0 +1,913 @@
+---
+title: "Thesis revisions"
+author: "Julia Whitman"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, comment = FALSE)
+```
+
+```{r, include=FALSE}
+rm(list=ls())
+library(extraDistr)
+library(sandwich)
+library(MASS)
+library(kableExtra)
+library(ggplot2)
+library(gridExtra)
+library(dplyr)
+library(readr)
+library(purrr)
+library(Hmisc)
+library(ggplot2)
+library(hrbrthemes)
+library(ggpubr)
+theme_set(theme_pubr())
+library(grid)
+```
+
+```{r, eval=FALSE}
+## Simulations - generate data & variance estimates 
+set.seed(522)
+nsim = 5000
+n <- 640
+```
+
+```{r, eval=FALSE}
+x <- c(rep(0, n/4), rep(1, n/4), rep(2, n/4), rep(3, n/4))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Consider the following estimators: Poisson, QP, sandwich, negative binomial
+## Places to store results
+bhat_table <- matrix(0, nrow = nsim, ncol = 4)
+se_table <- matrix(0, nrow = nsim, ncol = 4)
+
+for(j in 1:nsim) {
+
+  y <- 0.5*rpois(n, lambda = 2)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson()) ## 
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  bhat_table[j, 1] <- Bhat1_a
+  se_table[j, 1] <- SEhat.model
+
+
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  bhat_table[j, 2] <- Bhat1_b
+  se_table[j, 2] <- SEhat.quasi
+
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  bhat_table[j, 3] <- Bhat1_c
+  se_table[j, 3] <- SEhat.sandwich
+  
+  ## (F) Negative binomial - hard-coded 
+  ## Set true parameters 
+  beta<-c(log(2), 0)
+  phi<-1/2 
+  
+  ## Generatedata 
+  prob <- phi / (phi + exp(X %*% beta)) 
+  
+  ## Initialize beta 
+  betaj<-c(1,1) 
+  phij<-1 
+  
+  ## Set tolerance and count iterations 
+  tol<-1 
+  iter<-1
+  
+  while(tol > 1e-20 & iter < 50) { 
+    
+    ## Store prior iteration 
+    betaj.prior<-betaj 
+    
+    ## Linear predictor 
+    muj <- c(exp(X %*% betaj))
+    V <- diag(muj + muj^2/phij)
+    
+    ## Estimating function 
+    Gn <- t(X) %*% diag(muj) %*% solve(V) %*% (y-muj) 
+    
+    ## An 
+    An <- t(X) %*% diag(muj^2) %*% solve(V) %*% X 
+    
+    ## Update to next iteration 
+    betaj <- betaj + solve(An) %*% Gn 
+    
+    ## Nuisance 
+    phij <- ((1/(n-2)) * sum(((y-muj)^2 - muj)/(muj^2)))^(-1) 
+    
+    ## Determine if conditions are met 
+    tol <- sum((betaj-betaj.prior)^2) 
+    iter <- iter + 1 
+  }
+  
+  # Report estimate from method F
+  bhat_table[j, 4] <- betaj[2]
+  se_table[j, 4] <- sqrt(diag(solve(An)))[2]
+
+  }  
+
+## Put results in tables
+bhat_table <- as.data.frame(bhat_table)
+colnames(bhat_table) <- c("Model", "QPoisson", "Sandwich", "NegBin")
+se_table <- as.data.frame(se_table)
+colnames(bhat_table) <- c("Model", "QPoisson", "Sandwich", "NegBin")
+
+results <- as.data.frame(apply(bhat_table, 2, mean))
+results$ESE <- as.matrix(apply(bhat_table, 2, sd))
+results$SEhat <- c(apply(se_table, 2, mean))
+results$'SEhat(SE)' <- c(apply(se_table, 2, sd))
+colnames(results) <- c('Avg Bhat', 'ESE', 'SEhat', "SEhat(SE)")
+results$scenario <- "1b"
+```
+
+```{r, eval=FALSE}
+## Save CSV
+write.csv(results, "/Users/juliawhitman/Documents/thesis/data/revisions/revisions640.csv", row.names=TRUE)
+```
+
+# Figures: Quasi-Poisson DGM (lambda=2 & phi=1/2)
+
+```{r, include=FALSE}
+setwd("~/Documents/thesis/data/revisions")
+
+## Import datasets created in "2024-02-14-vep-meeting.Rmd"
+#rev40 <- read.csv("~/Documents/thesis/data/revisions/revisions40.csv")
+rev80 <- read.csv("~/Documents/thesis/data/revisions/revisions80.csv")
+rev160 <- read.csv("~/Documents/thesis/data/revisions/revisions160.csv")
+rev320 <- read.csv("~/Documents/thesis/data/revisions/revisions320.csv")
+rev640 <- read.csv("~/Documents/thesis/data/revisions/revisions640.csv")
+#res1280 <- read.csv("~/Documents/thesis/data/res1280.csv")
+
+#colnames(rev40)[1] <- "Model"
+colnames(rev80)[1] <- "Model"
+colnames(rev160)[1] <- "Model"
+colnames(rev320)[1] <- "Model"
+colnames(rev640)[1] <- "Model"
+#colnames(rev1280)[1] <- "Model"
+
+#rev40$n <- c(40)
+rev80$n <- c(80)
+rev160$n <- c(160)
+rev320$n <- c(320)
+rev640$n <- c(640)
+#rev1280$n <- c(1280)
+
+#rev40$Model <- rep(c("Model", "QPoisson", "Sandwich", "NegBin"), 1)
+rev80$Model <- rep(c("Model", "QPoisson", "Sandwich", "NegBin"), 1)
+rev160$Model <- rep(c("Model", "QPoisson", "Sandwich", "NegBin"), 1)
+rev320$Model <- rep(c("Model", "QPoisson", "Sandwich", "NegBin"), 1)
+rev640$Model <- rep(c("Model", "QPoisson", "Sandwich", "NegBin"), 1)
+#rev1280$Model <- rep(c("Model", "QPoisson", "Sandwich", "NegBin"), 1)
+
+#results <- rbind(rev40, rev80, rev160, rev320, rev640, rev1280)
+results <- rbind(rev80, rev160, rev320, rev640)
+colnames(results)[5] ="SD(SEHat)"
+
+scen1b <- results[results$scenario == '1b', ]
+
+## Rename columns
+#scen1a$scenario <- c("Phi=1")
+scen1b$scenario <- c("Phi=1/2")
+#scen2$scenario <- c("NegBin")
+
+#colnames(scen1a)[5] ="SD(SEHat)"
+colnames(scen1b)[5] ="SD(SEHat)"
+#colnames(scen2)[5] ="SD(SEHat)"
+
+## Use full model names
+results <- results %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'NegBin' = 'Negative Binomial'))
+
+#scen1a <- scen1a %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'CBoot' = 'Conditional Bootstrap', 'UBoot' = 'Unconditional Bootstrap', 'NegBin' = 'Negative Binomial'))
+
+scen1b <- scen1b %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'NegBin' = 'Negative Binomial'))
+
+#scen2 <- scen2 %>% mutate(Model=recode(Model, 'Model'='Poisson', 'QPoisson'='Quasi-Poisson', 'Sandwich' = 'Sandwich', 'CBoot' = 'Conditional Bootstrap', 'UBoot' = 'Unconditional Bootstrap', 'NegBin' = 'Negative Binomial'))
+
+## Recode scenarios
+results <- results %>% mutate(scenario=recode(scenario, '1a'='1a. Phi=1 (Pois)', '1b'='1b. Phi=2 (QP)', '2' = '2. Phi=2 (NB)'))
+```
+
+## Figure 2.1
+
+```{r}
+p2_test <- ggplot(scen1b, aes(x = n, y = SEhat, color = Model))
+(p2_test <- p2_test +
+  geom_line(aes(linetype = Model %in% c("Quasi-Poisson")), size = 1, show.legend = TRUE) +
+  scale_linetype(guide = "none") +
+  geom_point(show.legend = TRUE) +
+  theme_minimal() +
+  ggtitle("Quasi-Poisson (" ~ phi ~ "=1/2)") +
+  xlab("Sample Size") + 
+  ylab("Average" ~ hat(SE) ~ "(" ~hat(β)~")") +
+    scale_color_manual(breaks = c("Negative Binomial", "Poisson", "Quasi-Poisson", "Sandwich"), values = c("#377EB8", "#4DAF4A", "#984EA3", "#FF7F00")) +
+    theme(legend.position = "bottom"))
+```
+
+## Figure 2.3
+
+```{r}
+results$seb_prop <- 100*(results$SEhat - results$ESE)/results$ESE
+scen1b$seb_prop <- 100*(scen1b$SEhat - scen1b$ESE)/scen1b$ESE
+
+p_propbias <- ggplot(scen1b, aes(x = Model, y = seb_prop, fill = Model)) +
+  #scale_fill_discrete(name = "Model") +
+  scale_fill_manual(breaks = c("Negative Binomial", "Poisson", "Quasi-Poisson", "Sandwich"), values = c("#F8766D", "#00BA38", "#00BFC4", "#619CFF")) +
+  scale_color_discrete(guide = "none") +
+  theme_classic() %+replace%
+  theme(axis.line.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(),
+        axis.title.y = element_text(face="bold",angle=90)) + 
+  coord_cartesian(ylim = c(-5,50))
+
+p_propbias_qp <- p_propbias + geom_bar(stat="identity", width=0.8) + geom_hline(yintercept = 0) + facet_wrap( ~ n, ncol = 6) + ylab("SE Bias = 100 x (Avg." ~ hat(SE) ~ "- ESE) ÷ ESE") + ggtitle("Avg. Bias of SE Estimators as % of ESE in Quasi-Poisson DGM")
+
+p_propbias_qp + theme(legend.position = "bottom", legend.title = element_blank())
+```
+
+## Figure 2.5
+
+```{r}
+plot1.2 <- ggplot(results, aes(x = n, y = `SD(SEHat)`, color = Model))
+
+(plot1.2 +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  #ggtitle("SD of " ~hat(SE) ~ "in QP framework") +
+  xlab("Sample Size") + ylab("SD(" ~ hat(SE) ~ ")") + 
+  #scale_color_brewer(palette="Set1") +
+  theme(legend.position="bottom")) +
+  scale_color_manual(breaks = c("Negative Binomial", "Poisson", "Quasi-Poisson", "Sandwich"), values = c("#377EB8", "#4DAF4A", "#984EA3", "#FF7F00"))
+```
+
+## Figure 2.6
+
+```{r}
+## SD(SE) Ratios for each model relative to Poisson (denominator)
+results$ratio <- NA
+results <- results %>% group_by(scenario, n) %>% mutate(ratio = `SD(SEHat)`/`SD(SEHat)`[1])
+
+#pdf(file = "~/Documents/thesis/images/sdse-ratio-pois.pdf")
+plot2 <- ggplot(results, aes(x = n, y = ratio, color = Model))
+
+(plot2 +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  xlab("Sample Size") + ylab("Model SD(" ~hat(SE) ~ ") ÷ Poisson SD(" ~hat(SE) ~ ")") + 
+  #facet_grid(~factor(scenario, c("Poisson", "Quasi-Poisson", "Negative Binomial"))) +
+    scale_color_manual(breaks = c("Negative Binomial", "Poisson", "Quasi-Poisson", "Sandwich"), values = c("#377EB8", "#4DAF4A", "#984EA3", "#FF7F00")) +
+    theme(legend.position = "right"))
+```
+
+## Figure 2.7
+
+```{r}
+## SD(SE) Ratios for each model relative to "correct" model - i.e., denominator is QP in QP DGM
+## Quasi-poisson denominator
+scen1b$ratio <- NA
+scen1b <- scen1b %>% group_by(n) %>% mutate(ratio = `SD(SEHat)`/`SD(SEHat)`[2])
+
+plot1b <- ggplot(scen1b, aes(x = n, y = ratio, color = Model))
+
+plot1b <- plot1b +
+  geom_line() +
+  geom_point(shape = 17, size = 2) +
+  theme_minimal() +
+  xlab("Sample Size") + 
+  scale_color_manual(breaks = c("Negative Binomial", "Poisson", "Quasi-Poisson", "Sandwich"), values = c("#377EB8", "#4DAF4A", "#984EA3", "#FF7F00")) +
+  theme(legend.position = "bottom", axis.title.y = element_blank())
+
+annotate_figure(plot1b, 
+                #top = textGrob("SD of" ~hat(SE) ~ ": Model to 'Correct' Model Ratio", 
+                               #gp = gpar(cex = 1), just = 0.8), 
+                left = textGrob("Model SD(" ~hat(SE) ~ ") ÷ QP Model SD(" ~hat(SE) ~ ")", rot = 90, gp = gpar(cex = 1)))
+```
+
+# Coverage probability (7/11/24)
+
+## 1. Poisson (phi=1)
+
+### Table of coverage probabilities
+
+```{r}
+setwd("~/Documents/thesis/data/revisions/2024-07-11")
+## import simulation datasets for bhat and sehat
+bhat40 <- read_csv("bhat40.csv")
+bhat80 <- read_csv("bhat80.csv")
+bhat160 <- read_csv("bhat160.csv")
+bhat320 <- read_csv("bhat320.csv")
+bhat640 <- read_csv("bhat640.csv")
+bhat1280 <- read_csv("bhat1280.csv")
+
+sehat40 <- read_csv("sehat40.csv")
+sehat80 <- read_csv("sehat80.csv")
+sehat160 <- read_csv("sehat160.csv")
+sehat320 <- read_csv("sehat320.csv")
+sehat640 <- read_csv("sehat640.csv")
+sehat1280 <- read_csv("sehat1280.csv")
+
+## Poisson
+pois40 <- as.data.frame(cbind(bhat40$Model, sehat40$Model))
+pois80 <- as.data.frame(cbind(bhat80$Model, sehat80$Model))
+pois160 <- as.data.frame(cbind(bhat160$Model, sehat160$Model))
+pois320 <- as.data.frame(cbind(bhat320$Model, sehat320$Model))
+pois640 <- as.data.frame(cbind(bhat640$Model, sehat640$Model))
+pois1280 <- as.data.frame(cbind(bhat1280$Model, sehat1280$Model))
+
+## QP
+qp40 <- as.data.frame(cbind(bhat40$QPoisson, sehat40$QPoisson))
+qp80 <- as.data.frame(cbind(bhat80$QPoisson, sehat80$QPoisson))
+qp160 <- as.data.frame(cbind(bhat160$QPoisson, sehat160$QPoisson))
+qp320 <- as.data.frame(cbind(bhat320$QPoisson, sehat320$QPoisson))
+qp640 <- as.data.frame(cbind(bhat640$QPoisson, sehat640$QPoisson))
+qp1280 <- as.data.frame(cbind(bhat1280$QPoisson, sehat1280$QPoisson))
+
+## Sandwich
+sand40 <- as.data.frame(cbind(bhat40$Sandwich, sehat40$Sandwich))
+sand80 <- as.data.frame(cbind(bhat80$Sandwich, sehat80$Sandwich))
+sand160 <- as.data.frame(cbind(bhat160$Sandwich, sehat160$Sandwich))
+sand320 <- as.data.frame(cbind(bhat320$Sandwich, sehat320$Sandwich))
+sand640 <- as.data.frame(cbind(bhat640$Sandwich, sehat640$Sandwich))
+sand1280 <- as.data.frame(cbind(bhat1280$Sandwich, sehat1280$Sandwich))
+
+
+## add nsim to all dfs
+dflist <- llist(pois40, pois80, pois160, pois320, pois640, pois1280,# "llist" from Hmisc preserves df names
+            qp40, qp80, qp160, qp320, qp640, qp1280,
+            sand40, sand80, sand160, sand320, sand640, sand1280)
+
+changenames <- function(x) {
+  names(x) <- c("bhat", "se")
+  return(x)
+}
+dflist <- lapply(dflist, changenames)
+
+addsim <- function(x) {
+  x$sim <- 1:10000
+  return(x)
+}
+dflist <- lapply(dflist, addsim)
+
+## compute 95% CIs
+addcis <- function(x) {
+  x$low <- x$bhat - qnorm(0.975)*x$se
+  x$hi <- x$bhat + qnorm(0.975)*x$se
+  return(x)
+}
+dflist <- lapply(dflist, addcis)
+
+## Compute coverage probabilities
+cover <- function(x) {
+  x <- x %>% mutate(cover = case_when(x$low < 0 & x$hi > 0 ~ 1))
+  return(x)
+}
+dflist <- lapply(dflist, cover)
+
+# create table of coverage probs
+tbl_cover <- matrix(0, nrow = 1)
+covprob <- function(x) {
+  sum(x$cover, na.rm = TRUE)/10000
+}
+tbl_cover <- lapply(dflist, covprob)
+tbl_cover <- as.data.frame(tbl_cover)
+tbl_cover <- t(tbl_cover)
+tbl_cover <- as.data.frame(tbl_cover)
+tbl_cover$n <- rep(c(40, 80, 160, 320, 640, 1280), 3)
+tbl_cover$dgm <- c(rep("pois", 6), rep("qp", 6), rep("sand", 6))
+
+tbl_cover <- tbl_cover[, c(3, 2, 1)]
+rownames(tbl_cover) <- NULL
+colnames(tbl_cover) <- c("dgm", "n", "coverage")
+
+tbl_cover %>% kable(escape = F, align = "c") %>% trimws %>% kable_styling(c("striped", "bordered"))
+
+## separate dfs to make easier to read
+#pois <- tbl_cover[tbl_cover$dgm=="pois", ]
+#qp <- tbl_cover[tbl_cover$dgm=="qp", ]
+#sand <- tbl_cover[tbl_cover$dgm=="sand", ]
+#nb <- tbl_cover[tbl_cover$dgm=="nb", ]
+#cbind(pois, qp, sand, nb)
+```
+
+### Plot of coverage probabilities
+
+```{r}
+
+tbl_cover <- tbl_cover %>%
+  mutate(dgm = case_when(dgm =="pois" ~ "Poisson",
+                         dgm == "qp" ~ "Quasi-Poisson",
+                         dgm == "sand" ~ "Sandwich"))
+
+p_cov <- ggplot(data = tbl_cover, aes(x = n, y = coverage, color = dgm)) +
+  geom_line() +
+  geom_point()
+
+(p_cov <- p_cov + 
+  scale_color_manual(breaks = c("Poisson", "Quasi-Poisson", "Sandwich"), values = c("#4DAF4A", "#984EA3", "#FF7F00")) +
+  theme_classic() +
+    ylim(0.93, 0.97) +
+    labs(x = "Sample size", y = "Coverage probability") +
+    guides(color = guide_legend(title = "Model"))) 
+```
+
+# Coverage probability (7/10/24)
+
+```{r}
+write.csv(results, "/Users/juliawhitman/Documents/thesis/data/revisions/results", row.names=TRUE)
+```
+
+## 1. QP (phi=2)
+
+```{r, eval=FALSE}
+## REAL DATA, phi=2 QP
+## Simulations - generate data & variance estimates 
+set.seed(522)
+nsim = 5000
+n <- 80
+
+x <- c(rep(0, n/4), rep(1, n/4), rep(2, n/4), rep(3, n/4))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Consider the following estimators: Poisson, QP, sandwich, negative binomial
+## Places to store results
+bhat_table <- matrix(0, nrow = nsim, ncol = 4)
+se_table <- matrix(0, nrow = nsim, ncol = 4)
+
+for(j in 1:nsim) {
+
+  y <- 2*rpois(n, lambda = 2)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson()) ## 
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  bhat_table[j, 1] <- Bhat1_a
+  se_table[j, 1] <- SEhat.model
+
+
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  bhat_table[j, 2] <- Bhat1_b
+  se_table[j, 2] <- SEhat.quasi
+
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  bhat_table[j, 3] <- Bhat1_c
+  se_table[j, 3] <- SEhat.sandwich
+  
+  ## (F) Negative binomial - hard-coded 
+  ## Set true parameters 
+  beta<-c(log(2), 0)
+  phi<-2
+  
+  ## Generatedata 
+  prob <- phi / (phi + exp(X %*% beta)) 
+  
+  ## Initialize beta 
+  betaj<-c(1,1) 
+  phij<-1 
+  
+  ## Set tolerance and count iterations 
+  tol<-1 
+  iter<-1
+  
+  while(tol > 1e-20 & iter < 50) { 
+    
+    ## Store prior iteration 
+    betaj.prior<-betaj 
+    
+    ## Linear predictor 
+    muj <- c(exp(X %*% betaj))
+    V <- diag(muj + muj^2/phij)
+    
+    ## Estimating function 
+    Gn <- t(X) %*% diag(muj) %*% solve(V) %*% (y-muj) 
+    
+    ## An 
+    An <- t(X) %*% diag(muj^2) %*% solve(V) %*% X 
+    
+    ## Update to next iteration 
+    betaj <- betaj + solve(An) %*% Gn 
+    
+    ## Nuisance 
+    phij <- ((1/(n-2)) * sum(((y-muj)^2 - muj)/(muj^2)))^(-1) 
+    
+    ## Determine if conditions are met 
+    tol <- sum((betaj-betaj.prior)^2) 
+    iter <- iter + 1 
+  }
+  
+  # Report estimate from method F
+  bhat_table[j, 4] <- betaj[2]
+  se_table[j, 4] <- sqrt(diag(solve(An)))[2]
+
+  }  
+
+## Put results in tables
+bhat_table <- as.data.frame(bhat_table)
+colnames(bhat_table) <- c("Model", "QPoisson", "Sandwich", "NegBin")
+se_table <- as.data.frame(se_table)
+colnames(se_table) <- c("Model", "QPoisson", "Sandwich", "NegBin")
+```
+
+### Table of coverage probabilities
+
+```{r, eval=FALSE}
+library(ggplot2)
+library(gridExtra)
+library(dplyr)
+## Coverage probability - took bhat +/- sehat & computed proportion of sims that contain b=0 in that interval
+## include simulation number in dfs
+bhat_table$nsim <- c(1:nsim)
+se_table$nsim <- c(1:nsim)
+
+## Create df subsets for each estimator
+# poisson
+df_pois <- as.data.frame(cbind(bhat_table$nsim, bhat_table$Model, se_table$Model))
+colnames(df_pois) <- c("Simulation", "bhat", "sehat")
+df_pois$low <- df_pois$bhat - df_pois$sehat
+df_pois$high <- df_pois$bhat + df_pois$sehat
+
+# QP
+df_qp <- as.data.frame(cbind(bhat_table$nsim, bhat_table$QPoisson, se_table$QPoisson))
+colnames(df_qp) <- c("Simulation", "bhat", "sehat")
+df_qp$low <- df_qp$bhat - df_qp$sehat
+df_qp$high <- df_qp$bhat + df_qp$sehat
+
+# sandwich
+df_sand <- as.data.frame(cbind(bhat_table$nsim, bhat_table$Sandwich, se_table$Sandwich))
+colnames(df_sand) <- c("Simulation", "bhat", "sehat")
+df_sand$low <- df_sand$bhat - df_sand$sehat
+df_sand$high <- df_sand$bhat + df_sand$sehat
+
+# NB
+df_nb <- as.data.frame(cbind(bhat_table$nsim, bhat_table$NegBin, se_table$NegBin))
+colnames(df_nb) <- c("Simulation", "bhat", "sehat")
+df_nb$low <- df_nb$bhat - df_nb$sehat
+df_nb$high <- df_nb$bhat + df_nb$sehat
+
+## Compute coverage probabilities in a table
+df_pois <- df_pois %>% mutate(cover = case_when(df_pois$low < 0 & df_pois$high > 0 ~ 1))
+df_qp <- df_qp %>% mutate(cover = case_when(df_qp$low < 0 & df_qp$high > 0 ~ 1))
+df_sand <- df_sand %>% mutate(cover = case_when(df_sand$low < 0 & df_sand$high > 0 ~ 1))
+df_nb <- df_nb %>% mutate(cover = case_when(df_nb$low < 0 & df_nb$high > 0 ~ 1))
+
+tbl_cover <- c(sum(df_pois$cover, na.rm = TRUE)/nsim, sum(df_qp$cover, na.rm = TRUE)/nsim, sum(df_sand$cover, na.rm = TRUE)/nsim, sum(df_nb$cover, na.rm = TRUE)/nsim)
+tbl_cover <- as.data.frame(t(tbl_cover))
+colnames(tbl_cover) <- c("Pois", "QP", "Sand", "NB")
+tbl_cover$n <- 80
+tbl_cover$dgm <- "QP"
+kable(tbl_cover)
+```
+
+### Figures for coverage probabilities
+
+```{r, eval=FALSE}
+## Plot CIs
+## subset of simulated data with indicator if SE range doesn't contain b=0
+dfsub_pois <- sample_n(df_pois, 100)
+dfsub_pois$cover <- NA
+
+## indicator for intervals that contain true value 
+dfsub_pois <- dfsub_pois %>% mutate(cover = case_when(dfsub_pois$low < 0 & dfsub_pois$high > 0 ~ 1))
+
+(p_cover <- ggplot(dfsub_pois, aes(Simulation, bhat, color = cover)) + geom_point() +  
+  geom_errorbar(aes(ymin = low, ymax = high)) +
+  geom_hline(yintercept = 0))
+```
+
+## 2. Poisson (phi=1)
+
+### Table of coverage probabilities
+
+```{r, eval=FALSE}
+library(ggplot2)
+library(gridExtra)
+library(dplyr)
+library(readr)
+library(purrr)
+library(Hmisc)
+library(tangram.pipe)
+## import simulation datasets for bhat and sehat
+bhat80 <- read_csv("bhat80.csv")
+bhat160 <- read_csv("bhat160.csv")
+bhat320 <- read_csv("bhat320.csv")
+bhat640 <- read_csv("bhat640.csv")
+
+sehat80 <- read_csv("sehat80.csv")
+sehat160 <- read_csv("sehat160.csv")
+sehat320 <- read_csv("sehat320.csv")
+sehat640 <- read_csv("sehat640.csv")
+
+## Poisson
+dfpois80 <- as.data.frame(cbind(bhat80$Model, sehat80$Model))
+dfpois160 <- as.data.frame(cbind(bhat160$Model, sehat160$Model))
+dfpois320 <- as.data.frame(cbind(bhat320$Model, sehat320$Model))
+dfpois640 <- as.data.frame(cbind(bhat640$Model, sehat640$Model))
+
+## QP
+qp80 <- as.data.frame(cbind(bhat80$QPoisson, sehat80$QPoisson))
+qp160 <- as.data.frame(cbind(bhat160$QPoisson, sehat160$QPoisson))
+qp320 <- as.data.frame(cbind(bhat320$QPoisson, sehat320$QPoisson))
+qp640 <- as.data.frame(cbind(bhat640$QPoisson, sehat640$QPoisson))
+
+## Sandwich
+sand80 <- as.data.frame(cbind(bhat80$Sandwich, sehat80$Sandwich))
+sand160 <- as.data.frame(cbind(bhat160$Sandwich, sehat160$Sandwich))
+sand320 <- as.data.frame(cbind(bhat320$Sandwich, sehat320$Sandwich))
+sand640 <- as.data.frame(cbind(bhat640$Sandwich, sehat640$Sandwich))
+
+## NB
+nb80 <- as.data.frame(cbind(bhat80$NegBin, sehat80$NegBin))
+nb160 <- as.data.frame(cbind(bhat160$NegBin, sehat160$NegBin))
+nb320 <- as.data.frame(cbind(bhat320$NegBin, sehat320$NegBin))
+nb640 <- as.data.frame(cbind(bhat640$NegBin, sehat640$NegBin))
+
+## add nsim to all dfs
+dflist <- llist(dfpois80, dfpois160, dfpois320, dfpois640, # "llist" from Hmisc preserves df names
+            qp80, qp160, qp320, qp640,
+            sand80, sand160, sand320, sand640,
+            nb80, nb160, nb320, nb640)
+
+changenames <- function(x) {
+  names(x) <- c("bhat", "se")
+  return(x)
+}
+dflist <- lapply(dflist, changenames)
+
+addsim <- function(x) {
+  x$sim <- 1:nsim
+  return(x)
+}
+dflist <- lapply(dflist, addsim)
+
+## compute 95% CIs
+addcis <- function(x) {
+  x$low <- x$bhat - qnorm(0.975)*x$se
+  x$hi <- x$bhat + qnorm(0.975)*x$se
+  return(x)
+}
+dflist <- lapply(dflist, addcis)
+
+## Compute coverage probabilities
+cover <- function(x) {
+  x <- x %>% mutate(cover = case_when(x$low < 0 & x$hi > 0 ~ 1))
+  return(x)
+}
+dflist <- lapply(dflist, cover)
+
+# create table of coverage probs
+tbl_cover <- matrix(0, nrow = 1)
+covprob <- function(x) {
+  sum(x$cover, na.rm = TRUE)/5000
+}
+tbl_cover <- lapply(dflist, covprob)
+tbl_cover <- as.data.frame(tbl_cover)
+tbl_cover <- t(tbl_cover)
+tbl_cover <- as.data.frame(tbl_cover)
+tbl_cover$n <- rep(c(80, 160, 320, 640), 4)
+tbl_cover$dgm <- c(rep("pois", 4), rep("qp", 4), rep("sand", 4), rep("nb", 4))
+
+tbl_cover <- tbl_cover[, c(3, 2, 1)]
+rownames(tbl_cover) <- NULL
+colnames(tbl_cover) <- c("dgm", "n", "coverage")
+
+tbl_cover %>% kable(escape = F, align = "c") %>% trimws %>% kable_styling(c("striped", "bordered"))
+
+## separate dfs to make easier to read
+pois <- tbl_cover[tbl_cover$dgm=="pois", ]
+qp <- tbl_cover[tbl_cover$dgm=="qp", ]
+sand <- tbl_cover[tbl_cover$dgm=="sand", ]
+nb <- tbl_cover[tbl_cover$dgm=="nb", ]
+
+cbind(pois, qp, sand, nb)
+```
+
+### Plot of coverage probabilities
+
+```{r}
+p_cov <- ggplot(data = tbl_cover, aes(x = n, y = coverage, color = dgm)) +
+  geom_line() +
+  geom_point()
+
+(p_cov <- p_cov + scale_color_brewer(palette = "Set1") +
+  theme_classic())
+```
+
+# 'How well does negative binomial estimate phi=1/2?"
+
+```{r}
+## For 100 sims, extract value of phi estimated from negative binomial (in scenario where phi=1/2)
+set.seed(522)
+nsim = 100
+n <- 640
+
+x <- c(rep(0, n/4), rep(1, n/4), rep(2, n/4), rep(3, n/4))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Consider the following estimators: Poisson, QP, sandwich, negative binomial
+## Places to store results
+bhat_table <- matrix(0, nrow = nsim, ncol = 4)
+se_table <- matrix(0, nrow = nsim, ncol = 4)
+phi_table <- matrix(0, nrow = nsim, ncol = 4)
+
+for(j in 1:nsim) {
+
+  y <- 0.5*rpois(n, lambda = 2)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson()) ## 
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  bhat_table[j, 1] <- Bhat1_a
+  se_table[j, 1] <- SEhat.model
+
+
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  bhat_table[j, 2] <- Bhat1_b
+  se_table[j, 2] <- SEhat.quasi
+
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  bhat_table[j, 3] <- Bhat1_c
+  se_table[j, 3] <- SEhat.sandwich
+  
+  ## (F) Negative binomial - hard-coded 
+  ## Set true parameters 
+  beta<-c(log(2), 0)
+  phi<-1/2
+  
+  ## Generatedata 
+  prob <- phi / (phi + exp(X %*% beta)) 
+  
+  ## Initialize beta 
+  betaj<-c(1,1) 
+  phij<-1 
+  
+  ## Set tolerance and count iterations 
+  tol<-1 
+  iter<-1
+  
+  while(tol > 1e-20 & iter < 50) { 
+    
+    ## Store prior iteration 
+    betaj.prior<-betaj 
+    
+    ## Linear predictor 
+    muj <- c(exp(X %*% betaj))
+    V <- diag(muj + muj^2/phij)
+    
+    ## Estimating function 
+    Gn <- t(X) %*% diag(muj) %*% solve(V) %*% (y-muj) 
+    
+    ## An 
+    An <- t(X) %*% diag(muj^2) %*% solve(V) %*% X 
+    
+    ## Update to next iteration 
+    betaj <- betaj + solve(An) %*% Gn 
+    
+    ## Nuisance 
+    phij <- ((1/(n-2)) * sum(((y-muj)^2 - muj)/(muj^2)))^(-1) 
+    
+    ## Determine if conditions are met 
+    tol <- sum((betaj-betaj.prior)^2) 
+    iter <- iter + 1 
+  }
+  
+  # Report estimate from method F
+  bhat_table[j, 4] <- betaj[2]
+  se_table[j, 4] <- sqrt(diag(solve(An)))[2]
+  phi_table[j, 4] <- phij
+
+  }  
+
+## Put results in tables
+#bhat_table <- as.data.frame(bhat_table)
+#colnames(bhat_table) <- c("Model", "QPoisson", "Sandwich", "NegBin")
+#se_table <- as.data.frame(se_table)
+#colnames(se_table) <- c("Model", "QPoisson", "Sandwich", "NegBin")
+colnames(phi_table) <- c("n=80", "n=160", "n=320", "n=640")
+
+## save table of phi estimates from negative binomial estimator
+write.csv(phi_table, "/Users/juliawhitman/Documents/thesis/data/revisions/phihats-nb.csv", row.names=TRUE)
+```

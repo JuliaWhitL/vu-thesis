@@ -1,0 +1,516 @@
+---
+title: "FAMS Application"
+author: "Julia Whitman"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    code_folding: hide
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(kableExtra)
+library(rempsyc)
+library(MASS)
+pkgs <- c("flextable", "broom", "report", "effectsize")
+install_if_not_installed(pkgs)
+
+set.seed(522)
+fams <- read_csv("~/Documents/thesis/data/fams.csv")
+```
+
+## Data exploration
+```{r, include=FALSE, eval=FALSE}
+#head(fams)
+
+## Categorical covariates
+table(fams$RACEETH, useNA = 'always') ## 4 groups
+table(fams$EDUC, useNA = 'always') ## continuous-ish
+table(fams$INCOME, useNA = 'always') ## 7 groups
+table(fams$INSUR, useNA = 'always') ## 3 groups
+table(fams$MALE, useNA = 'always') ## 2 groups; approx 50/50
+table(fams$PA0, useNA = 'always') ##5 groups. approx 1/5 per categ. Use categorical & continuous treatment of this as example
+```
+
+```{r}
+kable(table(fams$PA0), col.names = c("Group", "N"), align = "l", caption = "Table XX. FAMS Physical Activity Groups")
+```
+
+## Models
+
+### Predictor: Physical Activity (PA0), continuous
+```{r}
+## outcome is # responses (proxy for engagement)
+## offset term is "N" = number texts sent
+
+x <- fams$PA0
+X <- matrix(cbind(1, x), ncol = 2)
+y <- fams$R
+dat <- as.data.frame(cbind(y, x)) ## subset of fams with just predictor and outcome
+dat$N <- fams$N
+
+## (A) Poisson "likelihood"-based approach
+fit.pois <- glm(R ~ PA0 + offset(log(N)), family = poisson(), data = fams)
+summary(fit.pois)
+fitted <- fit.pois$fitted.values 
+
+## Coefficient and var-cov matrix
+Va <- diag(fitted)
+A <- t(X) %*% Va %*% X
+B <- t(X) %*% diag(c(y - fitted)^2) %*% X
+
+Bhat1_pois <- fit.pois$coefficients[2]
+SEhat_pois <- sqrt(diag(solve(A)))[2]
+
+## Report estimates from method A
+bhat_tbl <- matrix(0, nrow = 1, ncol = 6)
+se_tbl <- matrix(0, nrow = 1, ncol = 6)
+
+bhat_tbl[, 1] <- Bhat1_pois
+se_tbl[, 1] <- SEhat_pois
+
+## (B) Quasi-Poisson approach  
+fit.qp <- glm(R ~ PA0 + offset(log(N)), family = quasipoisson(), data = fams) # **6/13/24 : just use residuals from first model. Fixed below
+#qpfitted <- fit.qp$fitted.values
+
+## Coefficient and variance-covariance matrix
+Vb <- diag(fitted) # same fitted vals as method A
+A <- t(X) %*% Vb %*% X
+
+## Estimate phi
+resid2 <- (y - fitted)^2 # "residuals squared"
+phi.hat <- sum(resid2/fitted)/(nrow(fams) - 2)
+
+Bhat1_qp <- fit.qp$coefficients[2]
+SEhat_qp <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+## Report estimates from method B
+bhat_tbl[, 2] <- Bhat1_qp
+se_tbl[, 2] <- SEhat_qp
+
+
+## (C) Poisson sandwich-based approach
+fit.sand <- glm(R ~ PA0 + offset(log(N)), family = poisson(), data = fams)
+sandfitted <- fit.sand$fitted.values
+
+## Coefficient and variance-covariance matrix
+Vc <- diag(sandfitted)
+A <- t(X) %*% Vc %*% X
+B <- t(X) %*% diag(c(y - sandfitted)^2) %*% X
+  
+Bhat1_sand <- fit.sand$coefficients[2]
+SEhat_sand <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+## Report estimates from method C
+bhat_tbl[, 3] <- Bhat1_sand
+se_tbl[, 3] <- SEhat_sand
+
+
+## (D) Bootstrap 1 (unconditional) 
+B <- 500
+res_d <- matrix(0, nrow = B, ncol = 2)
+  
+## (E) Bootstrap 2 (conditional) 
+## For ease in defining the design matrix
+
+dat1 <- subset(dat, dat$x == 0)
+dat2 <- subset(dat, dat$x == 1)
+dat3 <- subset(dat, dat$x == 2)
+dat4 <- subset(dat, dat$x == 3)
+dat5 <- subset(dat, dat$x == 4)
+
+n1 <- dim(dat1)[1]
+n2 <- dim(dat2)[1]
+n3 <- dim(dat3)[1]
+n4 <- dim(dat4)[1]
+n5 <- dim(dat5)[1]
+  
+n = nrow(fams) # number of rows in dataset
+
+res_de <- matrix(0, nrow = B, ncol = 2)
+  #mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat) ## consider removing & referring to a model above
+  #bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+    ## 1/31/24 Update - implementing glm.fit
+    ## remove commented out lines
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat <- dat[samp,] ## this is full size bs replicate of data
+    
+    ## new code 1/31/24
+    ## this corresponds to uboot
+    bX <- matrix(cbind(1, bdat$x), ncol = 2)
+    by <- matrix(cbind(bdat$y))
+    zzuboot <- glm.fit(bX, by, family = poisson()) 
+    
+    #mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    #res_d[b,] <- mod_d$coefficients[2]
+    res_de[b,1] <- as.numeric(coef(zzuboot))[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+    samp5 <- sample(c(1:n5), size = n5, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,], dat5[samp5,]) ## repiecing data back together - you've resamples w/replacement within each group 
+    #bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    bXc <- matrix(cbind(1, bdat_e$x), ncol = 2)
+    byc <- matrix(cbind(bdat_e$y))
+    zzcboot <- glm.fit(bXc, byc, family = poisson()) 
+    res_de[b,2] <- as.numeric(coef(zzcboot))[2]
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+Bhat1_uboot <- mean(res_de[,1]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+SEhat_uboot <- sqrt(diag(cov(res_de)))[1] ## check this is correct extraction
+#apply(res_de, 2, sd) # get sd of each col of res_d
+  
+Bhat1_cboot <- mean(res_de[,2])
+SEhat_cboot <- sqrt(diag(cov(res_de)))[2]
+
+## Report estimates from method D
+bhat_tbl[, 4] <- Bhat1_uboot
+se_tbl[, 4] <- SEhat_uboot
+
+## Report estimates from method E
+bhat_tbl[, 5] <- Bhat1_cboot
+se_tbl[, 5] <- SEhat_cboot
+  
+
+## (F) Negative Binomial
+fit.nb <- glm.nb(R ~ PA0 + offset(log(N)), link = "log", data = fams)
+Bhat1_nb <- coef(fit.nb)[2]
+SEhat_nb <- sqrt(diag(vcov(fit.nb)))[2]
+bhat_tbl[,6] <- Bhat1_nb
+se_tbl[,6] <- SEhat_nb
+
+```
+
+```{r}
+## Put results in tables
+bhat_tbl <- as.data.frame(bhat_tbl)
+colnames(bhat_tbl) <- c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NB")
+se_tbl <- as.data.frame(se_tbl)
+colnames(se_tbl) <- c("Model", "QPoisson", "Sandwich", "UBoot", "CBoot", "NB")
+
+results <- as.data.frame(apply(bhat_tbl, 2, mean))
+#results$ESE <- as.matrix(apply(bhat_tbl, 2, sd))
+results$SEhat <- c(apply(se_tbl, 2, mean))
+#results$'SEhat(SE)' <- c(apply(se_tbl, 2, sd))
+#colnames(results) <- c('Avg Bhat', 'ESE', 'SEhat', "SEhat(SE)")
+colnames(results) <- c('B1hat', 'SEhat')
+results1 <- results
+
+kable(results1, digits = 4, caption = "Table XX. Estimates of B1 and SE for Physical Activity Group (Continuous)") %>%
+  kable_styling("striped") %>%
+  save_kable("fams-continuous.png")
+```
+
+### Predictor: Physical Activity (PA0), categorical
+```{r}
+## outcome is # responses (proxy for engagement)
+## offset term is "N" = number texts sent
+x <- fams$PA0
+X <- matrix(cbind(1, x), ncol = 2)
+y <- fams$R
+dat <- as.data.frame(cbind(y, x)) ## subset of fams with just predictor and outcome
+
+## (A) Poisson "likelihood"-based approach
+fit.pois <- glm(R ~ factor(PA0) + offset(log(N)), family = poisson(), data = fams)
+summary(fit.pois)
+fitted <- fit.pois$fitted.values 
+
+## Coefficient and var-cov matrix
+Va <- diag(fitted)
+A <- t(X) %*% Va %*% X
+B <- t(X) %*% diag(c(y - fitted)^2) %*% X
+
+Bhat1_pois <- fit.pois$coefficients[2]
+SEhat_pois <- sqrt(diag(solve(A)))[2]
+
+## Report estimates from method A
+bhat_tbl <- matrix(0, nrow = 1, ncol = 6)
+se_tbl <- matrix(0, nrow = 1, ncol = 6)
+
+bhat_tbl[, 1] <- Bhat1_pois
+se_tbl[, 1] <- SEhat_pois
+
+## (B) Quasi-Poisson approach  
+fit.qp <- glm(R ~ factor(PA0) + offset(log(N)), family = quasipoisson(), data = fams) # 6/13/24:just use residuals from first model. Fixed below
+#qpfitted <- fit.qp$fitted.values
+
+## Coefficient and variance-covariance matrix
+Vb <- diag(fitted) # same fitted vals as method A
+A <- t(X) %*% Vb %*% X
+
+## Estimate phi
+resid2 <- (y - fitted)^2 # "residuals squared"
+phi.hat <- sum(resid2/fitted)/(nrow(fams) - 2)
+
+Bhat1_qp <- fit.qp$coefficients[2]
+SEhat_qp <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+## Report estimates from method B
+bhat_tbl[, 2] <- Bhat1_qp
+se_tbl[, 2] <- SEhat_qp
+
+
+## (C) Poisson sandwich-based approach
+fit.sand <- glm(R ~ factor(PA0) + offset(log(N)), family = poisson(), data = fams)
+sandfitted <- fit.sand$fitted.values
+
+## Coefficient and variance-covariance matrix
+Vc <- diag(sandfitted)
+A <- t(X) %*% Vc %*% X
+B <- t(X) %*% diag(c(y - sandfitted)^2) %*% X
+  
+Bhat1_sand <- fit.sand$coefficients[2]
+SEhat_sand <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+## Report estimates from method C
+bhat_tbl[, 3] <- Bhat1_sand
+se_tbl[, 3] <- SEhat_sand
+
+
+## (D) Bootstrap 1 (unconditional) 
+B <- 500
+res_d <- matrix(0, nrow = B, ncol = 2)
+  
+## (E) Bootstrap 2 (conditional) 
+## For ease in defining the design matrix
+dat1 <- subset(dat, dat$x == 0)
+dat2 <- subset(dat, dat$x == 1)
+dat3 <- subset(dat, dat$x == 2)
+dat4 <- subset(dat, dat$x == 3)
+dat5 <- subset(dat, dat$x == 4)
+
+n1 <- dim(dat1)[1]
+n2 <- dim(dat2)[1]
+n3 <- dim(dat3)[1]
+n4 <- dim(dat4)[1]
+n5 <- dim(dat5)[1]
+  
+n = 139 # number of rows in dataset
+
+res_de <- matrix(0, nrow = B, ncol = 2)
+  #mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat) ## consider removing & referring to a model above
+  #bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+    ## 1/31/24 Update - implementing glm.fit
+    ## remove commented out lines
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat <- dat[samp,] ## this is full size bs replicate of data
+    
+    ## new code 1/31/24
+    ## this corresponds to uboot
+    bX <- matrix(cbind(1, bdat$x), ncol = 2)
+    by <- matrix(cbind(bdat$y))
+    zzuboot <- glm.fit(bX, by, family = poisson()) 
+    
+    #mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    #res_d[b,] <- mod_d$coefficients[2]
+    res_de[b,1] <- as.numeric(coef(zzuboot))[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+    samp5 <- sample(c(1:n5), size = n5, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,], dat5[samp5,]) ## repiecing data back together - you've resamples w/replacement within each group 
+    #bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    bXc <- matrix(cbind(1, bdat_e$x), ncol = 2)
+    byc <- matrix(cbind(bdat_e$y))
+    zzcboot <- glm.fit(bXc, byc, family = poisson()) 
+    res_de[b,2] <- as.numeric(coef(zzcboot))[2]
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+Bhat1_uboot <- mean(res_de[,1]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+SEhat_uboot <- sqrt(diag(cov(res_de)))[1] ## check this is correct extraction
+#apply(res_de, 2, sd) # get sd of each col of res_d
+  
+Bhat1_cboot <- mean(res_de[,2])
+SEhat_cboot <- sqrt(diag(cov(res_de)))[2]
+
+## Report estimates from method D
+bhat_tbl[, 4] <- Bhat1_uboot
+se_tbl[, 4] <- SEhat_uboot
+
+## Report estimates from method E
+bhat_tbl[, 5] <- Bhat1_cboot
+se_tbl[, 5] <- SEhat_cboot
+  
+## (F) Negative Binomial
+fit.nb <- glm.nb(R ~ factor(PA0) + offset(log(N)), link = "log", data = fams)
+Bhat1_nb <- coef(fit.nb)[2]
+SEhat_nb <- sqrt(diag(vcov(fit.nb)))[2]
+bhat_tbl[,6] <- Bhat1_nb
+se_tbl[,6] <- SEhat_nb
+```
+
+
+######################################
+############## TEST START ############
+######################################
+
+```{r}
+## outcome is # responses (proxy for engagement)
+## offset term is "N" = number texts sent
+x <- fams$PA0
+X <- matrix(cbind(1, x), ncol = 2)
+y <- fams$R
+dat <- as.data.frame(cbind(y, x)) ## subset of fams with just predictor and outcome
+dat$N <- fams$N
+
+## (A) Poisson "likelihood"-based approach
+fit.pois <- glm(R ~ factor(PA0) + offset(log(N)), family = poisson(), data = fams)
+Bhat1_pois <- fit.pois$coefficients[2:5]
+SEhat_pois <- sqrt(diag(vcov(fit.pois)))[2:5]
+
+## Report estimates from method A
+bhat_tbl <- matrix(0, nrow = 4, ncol = 6)
+se_tbl <- matrix(0, nrow = 4, ncol = 6)
+
+bhat_tbl[, 1] <- Bhat1_pois
+se_tbl[, 1] <- SEhat_pois
+
+## (B) Quasi-Poisson approach  
+fit.qp <- glm(R ~ factor(PA0) + offset(log(N)), family = quasipoisson(), data = fams)
+Bhat1_qp <- fit.qp$coefficients[2:5]
+SEhat_qp <- sqrt(diag(vcov(fit.qp)))[2:5]
+  
+## Report estimates from method B
+bhat_tbl[, 2] <- Bhat1_qp
+se_tbl[, 2] <- SEhat_qp
+
+## (C) Poisson sandwich-based approach
+fit.sand <- glm(R ~ factor(PA0) + offset(log(N)), family = poisson(), data = fams)
+Bhat1_sand <- coeftest(fit.sand, vcov. = sandwich)[2:5]
+SEhat_sand <- coeftest(fit.sand, vcov. = sandwich)[7:10]
+  
+## Report estimates from method C
+bhat_tbl[, 3] <- Bhat1_sand
+se_tbl[, 3] <- SEhat_sand
+
+## (D) Bootstrap 1 (unconditional) 
+B <- 500
+res_d <- matrix(0, nrow = B, ncol = 2)
+  
+## (E) Bootstrap 2 (conditional) 
+## For ease in defining the design matrix
+dat1 <- subset(dat, dat$x == 0)
+dat2 <- subset(dat, dat$x == 1)
+dat3 <- subset(dat, dat$x == 2)
+dat4 <- subset(dat, dat$x == 3)
+dat5 <- subset(dat, dat$x == 4)
+
+n1 <- dim(dat1)[1]
+n2 <- dim(dat2)[1]
+n3 <- dim(dat3)[1]
+n4 <- dim(dat4)[1]
+n5 <- dim(dat5)[1]
+  
+n = nrow(fams) # number of rows in dataset
+
+res_de <- matrix(0, nrow = B, ncol = 8)
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat <- dat[samp,] ## this is full size bs replicate of data
+    zzuboot <- glm(y ~ factor(x) + offset(log(N)), family = poisson(), data = bdat) ## 7/1 - changed to glm, factored x, and included offset 
+  
+    res_de[b,1:4] <- as.numeric(coef(zzuboot))[2:5]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+    samp5 <- sample(c(1:n5), size = n5, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,], dat5[samp5,]) 
+    zzcboot <- glm(y ~ factor(x) + offset(log(N)), family = poisson(), data = bdat_e)
+    res_de[b,5:8] <- as.numeric(coef(zzcboot))[2:5]
+  }
+Bhat1_uboot <- c(mean(res_de[,1]), mean(res_de[,2]), mean(res_de[,3]), mean(res_de[,4])) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+#Bhat1_uboot <- mean(res_de[,1]) ## Pull mean of bhats 
+
+#SEhat_uboot <- sqrt(diag(cov(res_de)))[1] ## check this is correct extraction
+#apply(res_de, 2, sd) # get sd of each col of res_d
+SEhat_uboot <- sqrt(diag(cov(res_de)))[1:4]
+  
+Bhat1_cboot <- c(mean(res_de[,5]), mean(res_de[,6]), mean(res_de[,7]), mean(res_de[,8]))
+SEhat_cboot <- sqrt(diag(cov(res_de)))[5:8]
+
+## Report estimates from method D
+bhat_tbl[, 4] <- Bhat1_uboot
+se_tbl[, 4] <- SEhat_uboot
+
+## Report estimates from method E
+bhat_tbl[, 5] <- Bhat1_cboot
+se_tbl[, 5] <- SEhat_cboot
+  
+## (F) Negative Binomial
+fit.nb <- glm.nb(R ~ factor(PA0) + offset(log(N)), link = "log", data = fams)
+Bhat1_nb <- coef(fit.nb)[2:5]
+SEhat_nb <- sqrt(diag(vcov(fit.nb)))[2:5]
+bhat_tbl[,6] <- Bhat1_nb
+se_tbl[,6] <- SEhat_nb
+```
+
+
+######################################
+######################################
+######################################
+######################################
+######################################
+############## TEST END ##############
+######################################
+######################################
+######################################
+######################################
+######################################
+
+
+```{r}
+## Put results in tables
+bhat_tbl <- as.data.frame(bhat_tbl)
+bhat_tbl <- t(bhat_tbl)
+colnames(bhat_tbl) <- c("PA1", "PA2", "PA3", "PA4")
+
+se_tbl <- as.data.frame(se_tbl)
+se_tbl <- t(se_tbl)
+colnames(se_tbl) <- c("SE PA1", "SE PA2", "SE PA3", "SE PA4")
+
+results <- as.data.frame(cbind(bhat_tbl, se_tbl))
+results2 <- results
+
+kable(results2, digits = 4, caption = "Table XX. Estimates of B1 and SE for Physical Activity Group (Categorical)") %>%
+  kable_styling(bootstrap_options = "striped")  %>%
+  save_kable("fams-categorical.png")
+
+print(xtable(results2, digits=4))
+```
+
+```{r}
+## visualize se differences
+dta_p <- as.data.frame(t(results2))
+plot(dta_p$V6, type = "b", frame = FALSE, col = "red")
+lines(dta_p$V2, type = "b", col = "blue")
+lines(dta_p$V3, type = "b", col = "green")
+lines(dta_p$V4, type = "b", col = "purple")
+lines(dta_p$V5, type = "b", col = "magenta")
+lines(dta_p$V1, type = "b", col = "grey")
+legend("topleft", legend = c("NB", "QP", "Sand", "UBoot", "CBoot", "Pois"), col = c("red", "blue", "green", "purple", "magenta", "grey"))
+
+```
+

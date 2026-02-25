@@ -1,0 +1,1391 @@
+---
+title: "Stability of variance estimators in finite samples"
+author: "Julia Whitman"
+date: "`r Sys.Date()`"
+output:
+    bookdown::html_document2:
+      toc: true
+      number_sections: true
+      fig_caption: TRUE
+      toc_float: true
+      code_folding: hide
+      theme: journal
+---
+
+# Summary of project
+
+-   Author: Julia Whitman
+
+-   Adviser: Andrew Spieker
+
+-   Second reader: Jonathan Schildcrout (?)
+
+## Background
+
+There are different approaches to examining count data and estimating its variance.
+If the X's are discrete, a correct mean model specification can be demonstrated using a saturated model.
+
+Under the Poisson framework,
+
+-   Purpose of using a quasi-Poisson approach to estimate variance is to account for over-dispersion
+-   Purpose of using quasi-binomial approach to estimate variance is to account for correlation between observations
+
+Under the assumption of a correct mean model, we know the following:
+
+-   $\hat{\beta}$ will closely approximate $\beta$, especially in large sample sizes;
+-   $E[\hat{\beta}] \approx \beta$ in finite samples;
+-   $Var(\widehat{Var}(\hat{\beta}))$ (aka "stability" of an estimator, for now) goes to zero as the sample size increases, and therefore doesn't make a difference, asymptotically.
+-   However, in the setting of a *finite sample size*, is the difference in "stability" really negligible?
+    -   This question involves looking at the bias/variance tradeoff in the 2nd moment, rather than in the first
+
+## Aims
+
+The objectives of this study are to:
+
+-   Compare the stability of valid variance estimators in finite sample sizes
+
+# Statistical Analysis Plan
+
+## Part I: Assess the validity of each of the following six (6) estimators under two data generating mechanisms
+
+(A) Poisson-likelihood
+(B) Poisson-quasilikelihood
+(C) Sandwich
+(D) Bootstrap 1 (unconditional)
+(E) Bootstrap 2 (conditional)
+(F) Negative binomial-likelihood
+
+### $Y \sim \phi \times Poisson (\lambda)$
+
+1.  Determine which estimators we expect to be valid for the given parameters, a priori:
+
+    a)  $\phi = 1$
+        -   Valid estimators: A, B, C, D, E
+    b)  $\phi \ne 1$
+        -   Valid estimators: B, C, D, E
+
+Assess the validity of each approach
+
+1.  X will be generated as a discrete factor variable where the Xs are defined to be 0, 1, 2, or 3 in equal proportions (i.e., 1/4 per group)
+
+2.  Y will be generated independently of X, by sampling from a Poisson distribution with n = 100 and $\lambda = 2$ (arbitrarily chosen) and multiplying by $\phi = 1, 0.5, \mbox{and } 2$ for scenarios a, b, and c, respectively.
+
+3.  $\beta$ will be estimated for outcome Y with single predictor X using the glm(...) function in R, and variance will be calculated using each of the six methods above.
+
+4.  The procedure above will be simulated 10K times and variance estimates for each approach will be saved in a table.
+
+-   Note: the GLM.fit function will be used if the computational burden is too high. Underpinning algorithms will be described in the thesis but not hard-coded
+
+5.  The standard error of each estimator will be calculated by taking the square root of the mean of each approach
+
+6.  The "validity" of each approach will be determined by comparing the square root of the sample variance (SE) to each of the estimators' means
+
+### $Y \sim NegBinom$
+
+1.  Determine which estimators we expect to be valid for the given parameters:
+
+-   Choose any reasonable $\phi$
+
+    -   Valid estimators: C, D, E, F
+
+2.  Assess the validity of each approach
+    1.  X will be generated as discrete factor variable where the Xs are defined to be 0, 1, 2, or 3 in equal proportions (i.e., 1/4 per group)
+
+Y will be generated independently of X, by sampling from a negative binomial distribution
+
+1.  $\beta$ will be estimated for outcome Y with single predictor X using the glm(...) function in R, and variance will be calculated using each of the six methods described above in steps 3-6.
+
+## Part II: Compare the stability of each valid scenario as a function of the sample size
+
+-   01/10/24 Meeting notes
+
+    -   Compare Var(Varhat_method (bhat)) / Var(Varhat_QL or likelihood...depending which is more stable)
+
+    -   One estimate of variance will always be more efficient b/c it leverages assumptions (in practice this means the ratio won't go to 1, it will go to some constant)
+
+```{r}
+rm(list=ls())
+library(extraDistr)
+library(sandwich)
+library(MASS)
+library(kableExtra)
+
+set.seed(522)
+nsim = 10000
+start1 <- Sys.time()
+```
+
+```{r, include=FALSE}
+knitr::opts_chunk$set(
+  comment = "#>", warning = FALSE 
+)
+```
+
+# Results (lambda=2)
+
+## Scenario 1a (phi=1)
+
+```{r}
+n <- 100
+x <- c(rep(0, 25), rep(1, 25), rep(2, 25), rep(3, 25))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Places to store results
+b1_a <- matrix(0, nrow = nsim, ncol = 1)
+se_model <- matrix(0, nrow = nsim, ncol = 1)
+b1_b <- matrix(0, nrow = nsim, ncol = 1)
+se_quasi <- matrix(0, nrow = nsim, ncol = 1)
+b1_c <- matrix(0, nrow = nsim, ncol = 1)
+se_sand <- matrix(0, nrow = nsim, ncol = 1)
+b1_d <- matrix(0, nrow = nsim, ncol = 1)
+se_uboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_e <- matrix(0, nrow = nsim, ncol = 1)
+se_cboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_f <- matrix(0, nrow = nsim, ncol = 1)
+se_nb <- matrix(0, nrow = nsim, ncol = 1)
+
+for(j in 1:nsim) {
+
+  y <- 1*rpois(n, lambda = 2)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson()) ## 
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_a[j] <- Bhat1_a
+  se_model[j] <- SEhat.model
+  
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  #B <- t(X) %*% diag(c(y - zzbfitted)^2) %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_b[j] <- Bhat1_b
+  se_quasi[j] <- SEhat.quasi
+  
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  b1_c[j] <- Bhat1_c
+  se_sand[j] <- SEhat.sandwich
+  
+  
+  ## (D) Bootstrap 1 (unconditional) 
+  B <- 500 # for just SE, you can get away with 500 bootstraps
+  res_d <- matrix(0, nrow = B, ncol = 2)
+  
+  ## (E) Bootstrap 2 (conditional) 
+  ## For ease in defining the design matrix
+  dat$c1 <- as.numeric(dat$x == 0) ## glm would be able to interpret the factor version of this, glm.fit doesn't. Lines 213-221
+  dat$c2 <- as.numeric(dat$x == 1)
+  dat$c3 <- as.numeric(dat$x == 2)
+  dat$c4 <- as.numeric(dat$x == 3)
+
+  dat1 <- subset(dat, dat$x == 0)
+  dat2 <- subset(dat, dat$x == 1)
+  dat3 <- subset(dat, dat$x == 2)
+  dat4 <- subset(dat, dat$x == 3)
+
+  n1 <- dim(dat1)[1]
+  n2 <- dim(dat2)[1]
+  n3 <- dim(dat3)[1]
+  n4 <- dim(dat4)[1]
+  
+  res_e <- matrix(0, nrow = B, ncol = 2)
+  mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat) ## consider removing & referring to a model above
+  bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat_d <- dat[samp,]
+    mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    res_d[b,] <- mod_d$coefficients[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,])
+    bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    res_e[b,] <- as.numeric(coef(bzz))
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+  Bhat1_d <- mean(res_d[,2]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+  SEhat.uboot <- sqrt(diag(cov(res_d)))[2]
+  
+  Bhat1_e <- mean(res_e[,2])
+  SEhat.cboot <- sqrt(diag(cov(res_e)))[2]
+
+  ## Report estimates from method D
+  b1_d[j] <- Bhat1_d
+  se_uboot[j] <- SEhat.uboot
+
+  ## Report estimates from method E
+  b1_e[j] <- Bhat1_e
+  se_cboot[j] <- SEhat.cboot
+  
+  ## (F) Negative binomial
+  mod_f <- glm.nb(y ~ x, link = "log", method = "glm.fit", data = dat)
+  ## Coefficient and variance-covariance matrix
+  Bhat1_f <- coef(mod_f)[2]
+  SEhat.nb <- sqrt(diag(vcov(mod_f)))[2]
+  
+  ## Report estimates from method F
+  b1_f[j] <- Bhat1_f
+  se_nb[j] <- SEhat.nb
+  
+}
+
+bhats1a <- as.data.frame(cbind(b1_a, b1_b, b1_c, b1_d, b1_e, b1_f))
+colnames(bhats1a) <- c("bhat_model", "bhat_qp", "bhat_sand", "bhat_ubs", "bhat_cbs", "bhat_nb")
+sehats1a <- as.data.frame(cbind(se_model, se_quasi, se_sand, se_uboot, se_cboot, se_nb))
+colnames(sehats1a) <- c("se_model", "se_qp", "se_sand", "se_ubs", "se_cbs", "se_nb")
+
+results_B1a <- as.matrix(c(mean(bhats1a$bhat_model), mean(bhats1a$bhat_qp), mean(bhats1a$bhat_sand), mean(bhats1a$bhat_ubs), mean(bhats1a$bhat_cbs), mean(bhats1a$bhat_nb)))
+
+results_SEa <- as.matrix(c(mean(sehats1a$se_model), mean(sehats1a$se_qp), mean(sehats1a$se_sand), mean(sehats1a$se_ubs), mean(sehats1a$se_cbs), mean(sehats1a$se_nb)))
+
+empirical_SEa <- c(sqrt(var(b1_a)), sqrt(var(b1_b)), sqrt(var(b1_c)), sqrt(var(b1_d)), sqrt(var(b1_e)), sqrt(var(b1_f)))
+
+table1a <- as.data.frame(cbind(results_B1a, results_SEa, empirical_SEa))
+colnames(table1a) <- c("Avg. B1_hat", "SE_hat(B1_hat)", "ESE(B1_hat)")
+rownames(table1a) <- c("Likelihood", "Quasi-likelihood", "Sandwich", "Bootstrap (Uncond.)", "Bootstrap (Cond.)", "Neg. Binomial")
+
+SE_SEa <- c(sqrt(var(sehats1a$se_model)), sqrt(var(sehats1a$se_qp)), sqrt(var(sehats1a$se_sand)), sqrt(var(sehats1a$se_ubs)), sqrt(var(sehats1a$se_cbs)), sqrt(var(sehats1a$se_nb)))
+
+table1a$'SE(SE_hat)' <- SE_SEa
+table1a
+```
+
+```{r, eval=FALSE}
+## Just simple confirmation that A-C above worked
+zz2 <- glm(y ~ x, family = poisson)
+sandwich(zz2)
+summary(glm(y ~ x, family = poisson))
+zz3 <- glm(y ~ x, family = quasipoisson)
+summary(zz3)
+```
+
+## Scenario 1b (phi=2)
+
+```{r}
+n <- 100
+x <- c(rep(0, 25), rep(1, 25), rep(2, 25), rep(3, 25))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Places to store results
+b1_a <- matrix(0, nrow = nsim, ncol = 1)
+se_model <- matrix(0, nrow = nsim, ncol = 1)
+b1_b <- matrix(0, nrow = nsim, ncol = 1)
+se_quasi <- matrix(0, nrow = nsim, ncol = 1)
+b1_c <- matrix(0, nrow = nsim, ncol = 1)
+se_sand <- matrix(0, nrow = nsim, ncol = 1)
+b1_d <- matrix(0, nrow = nsim, ncol = 1)
+se_uboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_e <- matrix(0, nrow = nsim, ncol = 1)
+se_cboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_f <- matrix(0, nrow = nsim, ncol = 1)
+se_nb <- matrix(0, nrow = nsim, ncol = 1)
+
+for(j in 1:nsim) {
+
+  y <- 2*rpois(n, lambda = 2)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson())
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_a[j] <- Bhat1_a
+  se_model[j] <- SEhat.model
+  
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  #B <- t(X) %*% diag(c(y - zzbfitted)^2) %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_b[j] <- Bhat1_b
+  se_quasi[j] <- SEhat.quasi
+  
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  b1_c[j] <- Bhat1_c
+  se_sand[j] <- SEhat.sandwich
+  
+  
+  ## (D) Bootstrap 1 (unconditional) 
+  B <- 500 # for just SE, you can get away with 500 bootstraps
+  res_d <- matrix(0, nrow = B, ncol = 2)
+  
+  ## (E) Bootstrap 2 (conditional) 
+  ## For ease in defining the design matrix
+  dat$c1 <- as.numeric(dat$x == 0)
+  dat$c2 <- as.numeric(dat$x == 1)
+  dat$c3 <- as.numeric(dat$x == 2)
+  dat$c4 <- as.numeric(dat$x == 3)
+
+  dat1 <- subset(dat, dat$x == 0)
+  dat2 <- subset(dat, dat$x == 1)
+  dat3 <- subset(dat, dat$x == 2)
+  dat4 <- subset(dat, dat$x == 3)
+
+  n1 <- dim(dat1)[1]
+  n2 <- dim(dat2)[1]
+  n3 <- dim(dat3)[1]
+  n4 <- dim(dat4)[1]
+  
+  res_e <- matrix(0, nrow = B, ncol = 2)
+  mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat)
+  bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat_d <- dat[samp,]
+    mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    res_d[b,] <- mod_d$coefficients[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,])
+    bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    res_e[b,] <- as.numeric(coef(bzz))
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+  Bhat1_d <- mean(res_d[,2]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+  SEhat.uboot <- sqrt(diag(cov(res_d)))[2]
+  
+  Bhat1_e <- mean(res_e[,2])
+  SEhat.cboot <- sqrt(diag(cov(res_e)))[2]
+
+  ## Report estimates from method D
+  b1_d[j] <- Bhat1_d
+  se_uboot[j] <- SEhat.uboot
+
+  ## Report estimates from method E
+  b1_e[j] <- Bhat1_e
+  se_cboot[j] <- SEhat.cboot
+  
+  ## (F) Negative binomial
+  mod_f <- glm.nb(y ~ x, link = "log", method = "glm.fit", data = dat)
+  ## Coefficient and variance-covariance matrix
+  Bhat1_f <- coef(mod_f)[2]
+  SEhat.nb <- sqrt(diag(vcov(mod_f)))[2]
+  
+  ## Report estimates from method F
+  b1_f[j] <- Bhat1_f
+  se_nb[j] <- SEhat.nb
+  
+}
+
+bhats1b <- as.data.frame(cbind(b1_a, b1_b, b1_c, b1_d, b1_e, b1_f))
+colnames(bhats1b) <- c("bhat_model", "bhat_qp", "bhat_sand", "bhat_ubs", "bhat_cbs", "bhat_nb")
+sehats1b <- as.data.frame(cbind(se_model, se_quasi, se_sand, se_uboot, se_cboot, se_nb))
+colnames(sehats1b) <- c("se_model", "se_qp", "se_sand", "se_ubs", "se_cbs", "se_nb")
+
+results_B1b <- as.matrix(c(mean(bhats1b$bhat_model), mean(bhats1b$bhat_qp), mean(bhats1b$bhat_sand), mean(bhats1b$bhat_ubs), mean(bhats1b$bhat_cbs), mean(bhats1b$bhat_nb)))
+
+results_SEb <- as.matrix(c(mean(sehats1b$se_model), mean(sehats1b$se_qp), mean(sehats1b$se_sand), mean(sehats1b$se_ubs), mean(sehats1b$se_cbs), mean(sehats1b$se_nb)))
+
+empirical_SEb <- c(sqrt(var(b1_a)), sqrt(var(b1_b)), sqrt(var(b1_c)), sqrt(var(b1_d)), sqrt(var(b1_e)), sqrt(var(b1_f)))
+
+table1b <- as.data.frame(cbind(results_B1b, results_SEb, empirical_SEb))
+colnames(table1b) <- c("Avg. B1_hat", "SE_hat(B1_hat)", "ESE(B1_hat)")
+rownames(table1b) <- c("Likelihood", "Quasi-likelihood", "Sandwich", "Bootstrap (Uncond.)", "Bootstrap (Cond.)", "Neg. Binomial")
+
+SE_SEb <- c(sqrt(var(sehats1b$se_model)), sqrt(var(sehats1b$se_qp)), sqrt(var(sehats1b$se_sand)), sqrt(var(sehats1b$se_ubs)), sqrt(var(sehats1b$se_cbs)), sqrt(var(sehats1b$se_nb)))
+
+table1b$'SE(SE_hat)' <- SE_SEb
+table1b
+```
+
+## Scenario 2 (NegBin, phi=3)
+
+```{r}
+n <- 100
+x <- c(rep(0, 25), rep(1, 25), rep(2, 25), rep(3, 25))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Places to store results
+b1_a <- matrix(0, nrow = nsim, ncol = 1)
+se_model <- matrix(0, nrow = nsim, ncol = 1)
+b1_b <- matrix(0, nrow = nsim, ncol = 1)
+se_quasi <- matrix(0, nrow = nsim, ncol = 1)
+b1_c <- matrix(0, nrow = nsim, ncol = 1)
+se_sand <- matrix(0, nrow = nsim, ncol = 1)
+b1_d <- matrix(0, nrow = nsim, ncol = 1)
+se_uboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_e <- matrix(0, nrow = nsim, ncol = 1)
+se_cboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_f <- matrix(0, nrow = nsim, ncol = 1)
+se_nb <- matrix(0, nrow = nsim, ncol = 1)
+
+## Set true parameters 
+beta <- c(2,1) 
+phi <- 3
+prob <- phi/(phi+exp(X %*% beta)) 
+
+for(j in 1:nsim) {
+
+  y <- rnbinom(n, size=phi,prob=prob)
+
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson())
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_a[j] <- Bhat1_a
+  se_model[j] <- SEhat.model
+
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  #B <- t(X) %*% diag(c(y - zzbfitted)^2) %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method B
+  b1_b[j] <- Bhat1_b
+  se_quasi[j] <- SEhat.quasi
+  
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  b1_c[j] <- Bhat1_c
+  se_sand[j] <- SEhat.sandwich
+  
+  
+  ## (D) Bootstrap 1 (unconditional) 
+  B <- 500 # for just SE, you can get away with 500 bootstraps
+  res_d <- matrix(0, nrow = B, ncol = 2)
+  
+  ## (E) Bootstrap 2 (conditional) 
+  ## For ease in defining the design matrix
+  dat$c1 <- as.numeric(dat$x == 0)
+  dat$c2 <- as.numeric(dat$x == 1)
+  dat$c3 <- as.numeric(dat$x == 2)
+  dat$c4 <- as.numeric(dat$x == 3)
+
+  dat1 <- subset(dat, dat$x == 0)
+  dat2 <- subset(dat, dat$x == 1)
+  dat3 <- subset(dat, dat$x == 2)
+  dat4 <- subset(dat, dat$x == 3)
+
+  n1 <- dim(dat1)[1]
+  n2 <- dim(dat2)[1]
+  n3 <- dim(dat3)[1]
+  n4 <- dim(dat4)[1]
+  
+  res_e <- matrix(0, nrow = B, ncol = 2)
+  mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat)
+  bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat_d <- dat[samp,]
+    mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    res_d[b,] <- mod_d$coefficients[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,])
+    bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    res_e[b,] <- as.numeric(coef(bzz))
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+  Bhat1_d <- mean(res_d[,2]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+  SEhat.uboot <- sqrt(diag(cov(res_d)))[2]
+  
+  Bhat1_e <- mean(res_e[,2])
+  SEhat.cboot <- sqrt(diag(cov(res_e)))[2]
+
+  ## Report estimates from method D
+  b1_d[j] <- Bhat1_d
+  se_uboot[j] <- SEhat.uboot
+
+  ## Report estimates from method E
+  b1_e[j] <- Bhat1_e
+  se_cboot[j] <- SEhat.cboot
+  
+  ## (F) Negative binomial
+  mod_f <- glm.nb(y ~ x, link = "log", method = "glm.fit", data = dat)
+  ## Coefficient and variance-covariance matrix
+  Bhat1_f <- coef(mod_f)[2]
+  SEhat.nb <- sqrt(diag(vcov(mod_f)))[2]
+  
+  ## Report estimates from method F
+  b1_f[j] <- Bhat1_f
+  se_nb[j] <- SEhat.nb
+  
+}
+
+bhats2 <- as.data.frame(cbind(b1_a, b1_b, b1_c, b1_d, b1_e, b1_f))
+colnames(bhats2) <- c("bhat_model", "bhat_qp", "bhat_sand", "bhat_ubs", "bhat_cbs", "bhat_nb") 
+sehats2 <- as.data.frame(cbind(se_model, se_quasi, se_sand, se_uboot, se_cboot, se_nb))
+colnames(sehats2) <- c("se_model", "se_qp", "se_sand", "se_ubs", "se_cbs", "se_nb")
+  
+results_B2 <- as.matrix(c(mean(bhats2$bhat_model), mean(bhats2$bhat_qp), mean(bhats2$bhat_sand), mean(bhats2$bhat_ubs), mean(bhats2$bhat_cbs), mean(bhats2$bhat_nb)))  
+
+results_SE2 <- as.matrix(c(mean(sehats2$se_model), mean(sehats2$se_qp), mean(sehats2$se_sand), mean(sehats2$se_ubs), mean(sehats2$se_cbs), mean(sehats2$se_nb)))  
+ 
+empirical_SE2 <- c(sqrt(var(b1_a)), sqrt(var(b1_b)), sqrt(var(b1_c)), sqrt(var(b1_d)), sqrt(var(b1_e)), sqrt(var(b1_f)))
+
+table2 <- as.data.frame(cbind(results_B2, results_SE2, empirical_SE2))
+colnames(table2) <- c("Avg. B1_hat", "SE_hat(B1_hat)", "ESE(B1_hat)")
+rownames(table2) <- c("Likelihood", "Quasi-likelihood", "Sandwich", "Bootstrap (Uncond.)", "Bootstrap (Cond.)", "Neg. Binomial")
+
+SE_SE2 <- c(sqrt(var(sehats2$se_model)), sqrt(var(sehats2$se_qp)), sqrt(var(sehats2$se_sand)), sqrt(var(sehats2$se_ubs)), sqrt(var(sehats2$se_cbs)), sqrt(var(sehats2$se_nb)))
+
+table2$'SE(SE_hat)' <- SE_SE2
+table2
+```
+
+# Results (lambda=5)
+
+## Scenario 1a (phi=1)
+
+```{r}
+## SCENARIO 1A ##
+n <- 100
+x <- c(rep(0, 25), rep(1, 25), rep(2, 25), rep(3, 25))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Places to store results
+b1_a <- matrix(0, nrow = nsim, ncol = 1)
+se_model <- matrix(0, nrow = nsim, ncol = 1)
+b1_b <- matrix(0, nrow = nsim, ncol = 1)
+se_quasi <- matrix(0, nrow = nsim, ncol = 1)
+b1_c <- matrix(0, nrow = nsim, ncol = 1)
+se_sand <- matrix(0, nrow = nsim, ncol = 1)
+b1_d <- matrix(0, nrow = nsim, ncol = 1)
+se_uboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_e <- matrix(0, nrow = nsim, ncol = 1)
+se_cboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_f <- matrix(0, nrow = nsim, ncol = 1)
+se_nb <- matrix(0, nrow = nsim, ncol = 1)
+
+for(j in 1:nsim) {
+
+  y <- 1*rpois(n, lambda = 5)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson())
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_a[j] <- Bhat1_a
+  se_model[j] <- SEhat.model
+  
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  #B <- t(X) %*% diag(c(y - zzbfitted)^2) %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_b[j] <- Bhat1_b
+  se_quasi[j] <- SEhat.quasi
+  
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  b1_c[j] <- Bhat1_c
+  se_sand[j] <- SEhat.sandwich
+  
+  
+  ## (D) Bootstrap 1 (unconditional) 
+  B <- 500 # for just SE, you can get away with 500 bootstraps
+  res_d <- matrix(0, nrow = B, ncol = 2)
+  
+  ## (E) Bootstrap 2 (conditional) 
+  ## For ease in defining the design matrix
+  dat$c1 <- as.numeric(dat$x == 0)
+  dat$c2 <- as.numeric(dat$x == 1)
+  dat$c3 <- as.numeric(dat$x == 2)
+  dat$c4 <- as.numeric(dat$x == 3)
+
+  dat1 <- subset(dat, dat$x == 0)
+  dat2 <- subset(dat, dat$x == 1)
+  dat3 <- subset(dat, dat$x == 2)
+  dat4 <- subset(dat, dat$x == 3)
+
+  n1 <- dim(dat1)[1]
+  n2 <- dim(dat2)[1]
+  n3 <- dim(dat3)[1]
+  n4 <- dim(dat4)[1]
+  
+  res_e <- matrix(0, nrow = B, ncol = 2)
+  mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat)
+  bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat_d <- dat[samp,]
+    mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    res_d[b,] <- mod_d$coefficients[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,])
+    bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    res_e[b,] <- as.numeric(coef(bzz))
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+  Bhat1_d <- mean(res_d[,2]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+  SEhat.uboot <- sqrt(diag(cov(res_d)))[2]
+  
+  Bhat1_e <- mean(res_e[,2])
+  SEhat.cboot <- sqrt(diag(cov(res_e)))[2]
+
+  ## Report estimates from method D
+  b1_d[j] <- Bhat1_d
+  se_uboot[j] <- SEhat.uboot
+
+  ## Report estimates from method E
+  b1_e[j] <- Bhat1_e
+  se_cboot[j] <- SEhat.cboot
+  
+  ## (F) Negative binomial
+  mod_f <- glm.nb(y ~ x, link = "log", method = "glm.fit", data = dat)
+  ## Coefficient and variance-covariance matrix
+  Bhat1_f <- coef(mod_f)[2]
+  SEhat.nb <- sqrt(diag(vcov(mod_f)))[2]
+  
+  ## Report estimates from method F
+  b1_f[j] <- Bhat1_f
+  se_nb[j] <- SEhat.nb
+  
+}
+
+bhats1a <- as.data.frame(cbind(b1_a, b1_b, b1_c, b1_d, b1_e, b1_f))
+colnames(bhats1a) <- c("bhat_model", "bhat_qp", "bhat_sand", "bhat_ubs", "bhat_cbs", "bhat_nb")
+sehats1a <- as.data.frame(cbind(se_model, se_quasi, se_sand, se_uboot, se_cboot, se_nb))
+colnames(sehats1a) <- c("se_model", "se_qp", "se_sand", "se_ubs", "se_cbs", "se_nb")
+
+results_B1a <- as.matrix(c(mean(bhats1a$bhat_model), mean(bhats1a$bhat_qp), mean(bhats1a$bhat_sand), mean(bhats1a$bhat_ubs), mean(bhats1a$bhat_cbs), mean(bhats1a$bhat_nb)))
+
+results_SEa <- as.matrix(c(mean(sehats1a$se_model), mean(sehats1a$se_qp), mean(sehats1a$se_sand), mean(sehats1a$se_ubs), mean(sehats1a$se_cbs), mean(sehats1a$se_nb)))
+
+empirical_SEa <- c(sqrt(var(b1_a)), sqrt(var(b1_b)), sqrt(var(b1_c)), sqrt(var(b1_d)), sqrt(var(b1_e)), sqrt(var(b1_f)))
+
+table1a <- as.data.frame(cbind(results_B1a, results_SEa, empirical_SEa))
+colnames(table1a) <- c("Avg. B1_hat", "SE_hat(B1_hat)", "ESE(B1_hat)")
+rownames(table1a) <- c("Likelihood", "Quasi-likelihood", "Sandwich", "Bootstrap (Uncond.)", "Bootstrap (Cond.)", "Neg. Binomial")
+
+SE_SEa <- c(sqrt(var(sehats1a$se_model)), sqrt(var(sehats1a$se_qp)), sqrt(var(sehats1a$se_sand)), sqrt(var(sehats1a$se_ubs)), sqrt(var(sehats1a$se_cbs)), sqrt(var(sehats1a$se_nb)))
+
+table1a$'SE(SE_hat)' <- SE_SEa
+table1a
+```
+
+## Scenario 1b (phi=2)
+
+```{r}
+## CHUNK 2 - SCENARIO 1B ##
+## Places to store results
+b1_a <- matrix(0, nrow = nsim, ncol = 1)
+se_model <- matrix(0, nrow = nsim, ncol = 1)
+b1_b <- matrix(0, nrow = nsim, ncol = 1)
+se_quasi <- matrix(0, nrow = nsim, ncol = 1)
+b1_c <- matrix(0, nrow = nsim, ncol = 1)
+se_sand <- matrix(0, nrow = nsim, ncol = 1)
+b1_d <- matrix(0, nrow = nsim, ncol = 1)
+se_uboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_e <- matrix(0, nrow = nsim, ncol = 1)
+se_cboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_f <- matrix(0, nrow = nsim, ncol = 1)
+se_nb <- matrix(0, nrow = nsim, ncol = 1)
+
+for(j in 1:nsim) {
+
+  y <- 2*rpois(n, lambda = 5)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson())
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_a[j] <- Bhat1_a
+  se_model[j] <- SEhat.model
+  
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  #B <- t(X) %*% diag(c(y - zzbfitted)^2) %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_b[j] <- Bhat1_b
+  se_quasi[j] <- SEhat.quasi
+  
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  b1_c[j] <- Bhat1_c
+  se_sand[j] <- SEhat.sandwich
+  
+  
+  ## (D) Bootstrap 1 (unconditional) 
+  B <- 500 # for just SE, you can get away with 500 bootstraps
+  res_d <- matrix(0, nrow = B, ncol = 2)
+  
+  ## (E) Bootstrap 2 (conditional) 
+  ## For ease in defining the design matrix
+  dat$c1 <- as.numeric(dat$x == 0)
+  dat$c2 <- as.numeric(dat$x == 1)
+  dat$c3 <- as.numeric(dat$x == 2)
+  dat$c4 <- as.numeric(dat$x == 3)
+
+  dat1 <- subset(dat, dat$x == 0)
+  dat2 <- subset(dat, dat$x == 1)
+  dat3 <- subset(dat, dat$x == 2)
+  dat4 <- subset(dat, dat$x == 3)
+
+  n1 <- dim(dat1)[1]
+  n2 <- dim(dat2)[1]
+  n3 <- dim(dat3)[1]
+  n4 <- dim(dat4)[1]
+  
+  res_e <- matrix(0, nrow = B, ncol = 2)
+  mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat)
+  bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat_d <- dat[samp,]
+    mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    res_d[b,] <- mod_d$coefficients[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,])
+    bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    res_e[b,] <- as.numeric(coef(bzz))
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+  Bhat1_d <- mean(res_d[,2]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+  SEhat.uboot <- sqrt(diag(cov(res_d)))[2]
+  
+  Bhat1_e <- mean(res_e[,2])
+  SEhat.cboot <- sqrt(diag(cov(res_e)))[2]
+
+  ## Report estimates from method D
+  b1_d[j] <- Bhat1_d
+  se_uboot[j] <- SEhat.uboot
+
+  ## Report estimates from method E
+  b1_e[j] <- Bhat1_e
+  se_cboot[j] <- SEhat.cboot
+  
+  ## (F) Negative binomial
+  mod_f <- glm.nb(y ~ x, link = "log", method = "glm.fit", data = dat)
+  ## Coefficient and variance-covariance matrix
+  Bhat1_f <- coef(mod_f)[2]
+  SEhat.nb <- sqrt(diag(vcov(mod_f)))[2]
+  
+  ## Report estimates from method F
+  b1_f[j] <- Bhat1_f
+  se_nb[j] <- SEhat.nb
+  
+}
+
+bhats1b <- as.data.frame(cbind(b1_a, b1_b, b1_c, b1_d, b1_e, b1_f))
+colnames(bhats1b) <- c("bhat_model", "bhat_qp", "bhat_sand", "bhat_ubs", "bhat_cbs", "bhat_nb")
+sehats1b <- as.data.frame(cbind(se_model, se_quasi, se_sand, se_uboot, se_cboot, se_nb))
+colnames(sehats1b) <- c("se_model", "se_qp", "se_sand", "se_ubs", "se_cbs", "se_nb")
+
+results_B1b <- as.matrix(c(mean(bhats1b$bhat_model), mean(bhats1b$bhat_qp), mean(bhats1b$bhat_sand), mean(bhats1b$bhat_ubs), mean(bhats1b$bhat_cbs), mean(bhats1b$bhat_nb)))
+
+results_SEb <- as.matrix(c(mean(sehats1b$se_model), mean(sehats1b$se_qp), mean(sehats1b$se_sand), mean(sehats1b$se_ubs), mean(sehats1b$se_cbs), mean(sehats1b$se_nb)))
+
+empirical_SEb <- c(sqrt(var(b1_a)), sqrt(var(b1_b)), sqrt(var(b1_c)), sqrt(var(b1_d)), sqrt(var(b1_e)), sqrt(var(b1_f)))
+
+table1b <- as.data.frame(cbind(results_B1b, results_SEb, empirical_SEb))
+colnames(table1b) <- c("Avg. B1_hat", "SE_hat(B1_hat)", "ESE(B1_hat)")
+rownames(table1b) <- c("Likelihood", "Quasi-likelihood", "Sandwich", "Bootstrap (Uncond.)", "Bootstrap (Cond.)", "Neg. Binomial")
+
+SE_SEb <- c(sqrt(var(sehats1b$se_model)), sqrt(var(sehats1b$se_qp)), sqrt(var(sehats1b$se_sand)), sqrt(var(sehats1b$se_ubs)), sqrt(var(sehats1b$se_cbs)), sqrt(var(sehats1b$se_nb)))
+
+table1b$'SE(SE_hat)' <- SE_SEb
+table1b
+```
+
+# Results (lambda=20)
+
+## Scenario 1a (phi=1)
+
+```{r}
+## SCENARIO 1A ##
+n <- 100
+x <- c(rep(0, 25), rep(1, 25), rep(2, 25), rep(3, 25))
+X <- matrix(cbind(1, x), ncol = 2)
+
+## Places to store results
+b1_a <- matrix(0, nrow = nsim, ncol = 1)
+se_model <- matrix(0, nrow = nsim, ncol = 1)
+b1_b <- matrix(0, nrow = nsim, ncol = 1)
+se_quasi <- matrix(0, nrow = nsim, ncol = 1)
+b1_c <- matrix(0, nrow = nsim, ncol = 1)
+se_sand <- matrix(0, nrow = nsim, ncol = 1)
+b1_d <- matrix(0, nrow = nsim, ncol = 1)
+se_uboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_e <- matrix(0, nrow = nsim, ncol = 1)
+se_cboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_f <- matrix(0, nrow = nsim, ncol = 1)
+se_nb <- matrix(0, nrow = nsim, ncol = 1)
+
+for(j in 1:nsim) {
+
+  y <- 1*rpois(n, lambda = 20)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson())
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_a[j] <- Bhat1_a
+  se_model[j] <- SEhat.model
+  
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  #B <- t(X) %*% diag(c(y - zzbfitted)^2) %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_b[j] <- Bhat1_b
+  se_quasi[j] <- SEhat.quasi
+  
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  b1_c[j] <- Bhat1_c
+  se_sand[j] <- SEhat.sandwich
+  
+  
+  ## (D) Bootstrap 1 (unconditional) 
+  B <- 500 # for just SE, you can get away with 500 bootstraps
+  res_d <- matrix(0, nrow = B, ncol = 2)
+  
+  ## (E) Bootstrap 2 (conditional) 
+  ## For ease in defining the design matrix
+  dat$c1 <- as.numeric(dat$x == 0)
+  dat$c2 <- as.numeric(dat$x == 1)
+  dat$c3 <- as.numeric(dat$x == 2)
+  dat$c4 <- as.numeric(dat$x == 3)
+
+  dat1 <- subset(dat, dat$x == 0)
+  dat2 <- subset(dat, dat$x == 1)
+  dat3 <- subset(dat, dat$x == 2)
+  dat4 <- subset(dat, dat$x == 3)
+
+  n1 <- dim(dat1)[1]
+  n2 <- dim(dat2)[1]
+  n3 <- dim(dat3)[1]
+  n4 <- dim(dat4)[1]
+  
+  res_e <- matrix(0, nrow = B, ncol = 2)
+  mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat)
+  bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat_d <- dat[samp,]
+    mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    res_d[b,] <- mod_d$coefficients[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,])
+    bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    res_e[b,] <- as.numeric(coef(bzz))
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+  Bhat1_d <- mean(res_d[,2]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+  SEhat.uboot <- sqrt(diag(cov(res_d)))[2]
+  
+  Bhat1_e <- mean(res_e[,2])
+  SEhat.cboot <- sqrt(diag(cov(res_e)))[2]
+
+  ## Report estimates from method D
+  b1_d[j] <- Bhat1_d
+  se_uboot[j] <- SEhat.uboot
+
+  ## Report estimates from method E
+  b1_e[j] <- Bhat1_e
+  se_cboot[j] <- SEhat.cboot
+  
+  ## (F) Negative binomial
+  mod_f <- glm.nb(y ~ x, link = "log", method = "glm.fit", data = dat)
+  ## Coefficient and variance-covariance matrix
+  Bhat1_f <- coef(mod_f)[2]
+  SEhat.nb <- sqrt(diag(vcov(mod_f)))[2]
+  
+  ## Report estimates from method F
+  b1_f[j] <- Bhat1_f
+  se_nb[j] <- SEhat.nb
+  
+}
+
+bhats1a <- as.data.frame(cbind(b1_a, b1_b, b1_c, b1_d, b1_e, b1_f))
+colnames(bhats1a) <- c("bhat_model", "bhat_qp", "bhat_sand", "bhat_ubs", "bhat_cbs", "bhat_nb")
+sehats1a <- as.data.frame(cbind(se_model, se_quasi, se_sand, se_uboot, se_cboot, se_nb))
+colnames(sehats1a) <- c("se_model", "se_qp", "se_sand", "se_ubs", "se_cbs", "se_nb")
+
+results_B1a <- as.matrix(c(mean(bhats1a$bhat_model), mean(bhats1a$bhat_qp), mean(bhats1a$bhat_sand), mean(bhats1a$bhat_ubs), mean(bhats1a$bhat_cbs), mean(bhats1a$bhat_nb)))
+
+results_SEa <- as.matrix(c(mean(sehats1a$se_model), mean(sehats1a$se_qp), mean(sehats1a$se_sand), mean(sehats1a$se_ubs), mean(sehats1a$se_cbs), mean(sehats1a$se_nb)))
+
+empirical_SEa <- c(sqrt(var(b1_a)), sqrt(var(b1_b)), sqrt(var(b1_c)), sqrt(var(b1_d)), sqrt(var(b1_e)), sqrt(var(b1_f)))
+
+table1a <- as.data.frame(cbind(results_B1a, results_SEa, empirical_SEa))
+colnames(table1a) <- c("Avg. B1_hat", "SE_hat(B1_hat)", "ESE(B1_hat)")
+rownames(table1a) <- c("Likelihood", "Quasi-likelihood", "Sandwich", "Bootstrap (Uncond.)", "Bootstrap (Cond.)", "Neg. Binomial")
+
+SE_SEa <- c(sqrt(var(sehats1a$se_model)), sqrt(var(sehats1a$se_qp)), sqrt(var(sehats1a$se_sand)), sqrt(var(sehats1a$se_ubs)), sqrt(var(sehats1a$se_cbs)), sqrt(var(sehats1a$se_nb)))
+
+table1a$'SE(SE_hat)' <- SE_SEa
+table1a
+```
+
+## Scenario 1b (phi=2)
+
+```{r}
+## CHUNK 2 - SCENARIO 1B ##
+## Places to store results
+b1_a <- matrix(0, nrow = nsim, ncol = 1)
+se_model <- matrix(0, nrow = nsim, ncol = 1)
+b1_b <- matrix(0, nrow = nsim, ncol = 1)
+se_quasi <- matrix(0, nrow = nsim, ncol = 1)
+b1_c <- matrix(0, nrow = nsim, ncol = 1)
+se_sand <- matrix(0, nrow = nsim, ncol = 1)
+b1_d <- matrix(0, nrow = nsim, ncol = 1)
+se_uboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_e <- matrix(0, nrow = nsim, ncol = 1)
+se_cboot <- matrix(0, nrow = nsim, ncol = 1)
+b1_f <- matrix(0, nrow = nsim, ncol = 1)
+se_nb <- matrix(0, nrow = nsim, ncol = 1)
+
+for(j in 1:nsim) {
+
+  y <- 2*rpois(n, lambda = 20)
+  
+  ## Create working dataframe
+  dat <- as.data.frame(cbind(y, x))
+  
+  ## (A) Poisson "likelihood"-based approach
+  zza <- glm.fit(X, y, family = poisson())
+  zzafitted <- zza$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Va <- diag(zzafitted)
+  A <- t(X) %*% Va %*% X
+  B <- t(X) %*% diag(c(y - zzafitted)^2) %*% X
+  
+  Bhat1_a <- zza$coefficients[2]
+  SEhat.model <- sqrt(diag(solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_a[j] <- Bhat1_a
+  se_model[j] <- SEhat.model
+  
+  ## (B) Quasi-Poisson approach
+  zzb <- glm.fit(X, y, family = quasipoisson())
+  zzbfitted <- zzb$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vb <- diag(zzbfitted)
+  A <- t(X) %*% Vb %*% X
+  #B <- t(X) %*% diag(c(y - zzbfitted)^2) %*% X
+  
+  ## Estimate phi
+  resid2 <- (y - zzbfitted)^2 # "residuals squared"
+  phi.hat <- sum(resid2/zzbfitted)/(n-2)
+  
+  Bhat1_b <- zzb$coefficients[2]
+  SEhat.quasi <- sqrt(diag(phi.hat * solve(A)))[2]
+  
+  ## Report estimates from method A
+  b1_b[j] <- Bhat1_b
+  se_quasi[j] <- SEhat.quasi
+  
+  ## (C) Poisson sandwich-based approach
+  zzc <- glm.fit(X, y, family = poisson())
+  zzcfitted <- zzc$fitted.values
+  
+  ## Coefficient and variance-covariance matrix
+  Vc <- diag(zzcfitted)
+  A <- t(X) %*% Vc %*% X
+  B <- t(X) %*% diag(c(y - zzcfitted)^2) %*% X
+  
+  Bhat1_c <- zzc$coefficients[2]
+  SEhat.sandwich <- sqrt(diag(solve(A) %*% B %*% solve(A)))[2]
+  
+  ## Report estimates from method C
+  b1_c[j] <- Bhat1_c
+  se_sand[j] <- SEhat.sandwich
+  
+  
+  ## (D) Bootstrap 1 (unconditional) 
+  B <- 500 # for just SE, you can get away with 500 bootstraps
+  res_d <- matrix(0, nrow = B, ncol = 2)
+  
+  ## (E) Bootstrap 2 (conditional) 
+  ## For ease in defining the design matrix
+  dat$c1 <- as.numeric(dat$x == 0)
+  dat$c2 <- as.numeric(dat$x == 1)
+  dat$c3 <- as.numeric(dat$x == 2)
+  dat$c4 <- as.numeric(dat$x == 3)
+
+  dat1 <- subset(dat, dat$x == 0)
+  dat2 <- subset(dat, dat$x == 1)
+  dat3 <- subset(dat, dat$x == 2)
+  dat4 <- subset(dat, dat$x == 3)
+
+  n1 <- dim(dat1)[1]
+  n2 <- dim(dat2)[1]
+  n3 <- dim(dat3)[1]
+  n4 <- dim(dat4)[1]
+  
+  res_e <- matrix(0, nrow = B, ncol = 2)
+  mod_e <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = dat)
+  bhat1_e <- mod_e$coefficients[2]
+  
+  for (b in 1:B) {
+  
+    samp <- sample(c(1:n), size = n, replace = TRUE)
+    bdat_d <- dat[samp,]
+    mod_d <- glm(y ~ x, family = poisson(), method = "glm.fit", data = bdat_d)
+    res_d[b,] <- mod_d$coefficients[2]
+
+    samp1 <- sample(c(1:n1), size = n1, replace = TRUE)
+    samp2 <- sample(c(1:n2), size = n2, replace = TRUE)
+    samp3 <- sample(c(1:n3), size = n3, replace = TRUE)
+    samp4 <- sample(c(1:n4), size = n4, replace = TRUE)
+  
+    bdat_e <- rbind(dat1[samp1,], dat2[samp2,], dat3[samp3,], dat4[samp4,])
+    bzz <- glm(y ~ x, family = poisson(link = "log"), method = "glm.fit", data = bdat_e)
+    res_e[b,] <- as.numeric(coef(bzz))
+  
+ # if (round(b/50) == (b/50)) {print(b)}
+  }
+
+  Bhat1_d <- mean(res_d[,2]) ## Pull mean of bhats - reasonable approach. Explain in manuscript other methods
+  SEhat.uboot <- sqrt(diag(cov(res_d)))[2]
+  
+  Bhat1_e <- mean(res_e[,2])
+  SEhat.cboot <- sqrt(diag(cov(res_e)))[2]
+
+  ## Report estimates from method D
+  b1_d[j] <- Bhat1_d
+  se_uboot[j] <- SEhat.uboot
+
+  ## Report estimates from method E
+  b1_e[j] <- Bhat1_e
+  se_cboot[j] <- SEhat.cboot
+  
+  ## (F) Negative binomial
+  mod_f <- glm.nb(y ~ x, link = "log", method = "glm.fit", data = dat)
+  ## Coefficient and variance-covariance matrix
+  Bhat1_f <- coef(mod_f)[2]
+  SEhat.nb <- sqrt(diag(vcov(mod_f)))[2]
+  
+  ## Report estimates from method F
+  b1_f[j] <- Bhat1_f
+  se_nb[j] <- SEhat.nb
+  
+}
+
+bhats1b <- as.data.frame(cbind(b1_a, b1_b, b1_c, b1_d, b1_e, b1_f))
+colnames(bhats1b) <- c("bhat_model", "bhat_qp", "bhat_sand", "bhat_ubs", "bhat_cbs", "bhat_nb")
+sehats1b <- as.data.frame(cbind(se_model, se_quasi, se_sand, se_uboot, se_cboot, se_nb))
+colnames(sehats1b) <- c("se_model", "se_qp", "se_sand", "se_ubs", "se_cbs", "se_nb")
+
+results_B1b <- as.matrix(c(mean(bhats1b$bhat_model), mean(bhats1b$bhat_qp), mean(bhats1b$bhat_sand), mean(bhats1b$bhat_ubs), mean(bhats1b$bhat_cbs), mean(bhats1b$bhat_nb)))
+
+results_SEb <- as.matrix(c(mean(sehats1b$se_model), mean(sehats1b$se_qp), mean(sehats1b$se_sand), mean(sehats1b$se_ubs), mean(sehats1b$se_cbs), mean(sehats1b$se_nb)))
+
+empirical_SEb <- c(sqrt(var(b1_a)), sqrt(var(b1_b)), sqrt(var(b1_c)), sqrt(var(b1_d)), sqrt(var(b1_e)), sqrt(var(b1_f)))
+
+table1b <- as.data.frame(cbind(results_B1b, results_SEb, empirical_SEb))
+colnames(table1b) <- c("Avg. B1_hat", "SE_hat(B1_hat)", "ESE(B1_hat)")
+rownames(table1b) <- c("Likelihood", "Quasi-likelihood", "Sandwich", "Bootstrap (Uncond.)", "Bootstrap (Cond.)", "Neg. Binomial")
+
+SE_SEb <- c(sqrt(var(sehats1b$se_model)), sqrt(var(sehats1b$se_qp)), sqrt(var(sehats1b$se_sand)), sqrt(var(sehats1b$se_ubs)), sqrt(var(sehats1b$se_cbs)), sqrt(var(sehats1b$se_nb)))
+
+table1b$'SE(SE_hat)' <- SE_SEb
+table1b
+```
+
+```{r}
+end1 <- Sys.time()          # Finishing time
+time1 <- end1 - start1      # Time difference between start &amp; end
+time1  
+```
+
+# Notes & Questions
+
+-   Can treat X randomly later on (i.e., use "sample" function)
+
+-   For single iteration, look at the SE's that come out to see if they're too big/small
+
+    -   play around with combination of n and $\lambda$ for reasonable-looking values
+
+-   Table 1
+
+    -   Pull out bhat & SE for each method
+
+    -   Assess validity by:
+
+        -   computing avg of all bhats
+
+        -   b0 should be \~log(5), but we don't care about b0
+
+        -   b1 should be 0 b/c Y generated independently of X
+
+        -   Q: "Does average SE resemble SD of the bhats?"
+
+-   For methods A-E, bhat should look the same b/c it solves the same estimating equations
+
+    -   negative binomial will be different
+
+-   "Validity" means that the average SE matches what the empirical SE should be
+
+-   Look at SE and SD instead of variance - DONE
+
+-   Start with 500 or 1000 sims to make sure everything looks right, then up to \~10K - DONE.
+    Too time-intensive, alternative?
+
+-   Start with n = 20
+
+-   Think of figs for n = 20, 40, 80
+
+-   Then change $\lambda$ based on n
+
+    -   start with smaller $\lambda$ (3,4, ...) then work your way up
+
+-   With more X groups, you'd expect the variance of b1 to decrease (see OLS equation)
